@@ -1,5 +1,4 @@
-// Homepage behaviour: the play button adapts to who you are, and the contract
-// address copies on click.
+// Homepage behaviour: the play button adapts to who you are.
 //
 // Deliberately dependency-free and non-blocking — nothing here is required for
 // the page to be readable, so a failed request or an old browser costs a nicer
@@ -92,65 +91,4 @@
 
   resolvePlayState();
 
-  // ---------- contract address ----------
-
-  var caBtn = document.getElementById("caBtn");
-  var caHint = document.getElementById("caHint");
-
-  function legacyCopy(text) {
-    var ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.top = "-1000px";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    var ok = false;
-    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-    document.body.removeChild(ta);
-    return ok;
-  }
-
-  // If the clipboard is refused (an unfocused tab, an old browser, a locked-down
-  // webview), select the address so Ctrl+C still works. Telling someone to
-  // "select it manually" without selecting it for them is a dead end -- and
-  // getting this address wrong is the one mistake that costs real money.
-  function selectAddress() {
-    var node = document.getElementById("caText");
-    if (!node || !window.getSelection || !document.createRange) return;
-    var range = document.createRange();
-    range.selectNodeContents(node);
-    var sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-  }
-
-  function flash(ok) {
-    if (!caHint || !caBtn) return;
-    // "Acquired" rather than "Copied": in the arena that is what picking
-    // something up says, and this block is styled as a pickup.
-    caHint.textContent = ok ? "✅ Acquired" : "Selected — press Ctrl+C";
-    if (!ok) selectAddress();
-    caBtn.classList.toggle("acquired", ok);
-    window.clearTimeout(flash.timer);
-    flash.timer = window.setTimeout(function () {
-      caHint.textContent = "Click to copy";
-      caBtn.classList.remove("acquired");
-    }, 2200);
-  }
-
-  if (caBtn) {
-    caBtn.addEventListener("click", function () {
-      var address = caBtn.getAttribute("data-address") || "";
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(address).then(
-          function () { flash(true); },
-          function () { flash(legacyCopy(address)); }
-        );
-      } else {
-        flash(legacyCopy(address));
-      }
-    });
-  }
 })();

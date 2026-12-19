@@ -38,3 +38,6 @@ assets/Character/
 # Python bytecode cache
 __pycache__/
 *.pyc
+
+# Rescued production secrets — never commit
+ENV.txt

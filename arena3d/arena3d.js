@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=37";
-import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=37";
-import { submitMatchResult } from "/arena3d/account.js?v=37";
-import * as MP from "/arena3d/mp.js?v=37";
-import { mp } from "/arena3d/mp.js?v=37";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=38";
+import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=38";
+import { submitMatchResult } from "/arena3d/account.js?v=38";
+import * as MP from "/arena3d/mp.js?v=38";
+import { mp } from "/arena3d/mp.js?v=38";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
