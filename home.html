@@ -17,14 +17,17 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Sora:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/home.css?v=12" />
+<link rel="stylesheet" href="/home.css?v=15" />
 </head>
 <body>
 
-<!-- ============ hero: dressed as the arena's pre-match screen ============ -->
-<header class="hero">
+<!-- ============ hero: the trailer plays silently behind the pitch ============ -->
+<header class="hero" id="hero">
+  <div class="hero-bg" aria-hidden="true">
+    <video id="heroVideo" muted loop playsinline preload="none" tabindex="-1"></video>
+  </div>
   <div class="wrap hero-grid">
-    <div>
+    <div class="hero-copy">
       <p class="chan">Arcade arena · 1v1 to 5v5 · free to play</p>
       <h1 class="wordmark">Neegy<span class="tick">®</span></h1>
       <p class="hero-sub">
@@ -40,35 +43,27 @@
           <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.9 2.3h3.4l-7.5 8.6 8.8 11.6h-6.9l-5.4-7.1-6.2 7.1H1.7l8-9.2L1.3 2.3h7.1l4.9 6.5zm-1.2 18.2h1.9L6.4 4.2H4.4z"/></svg>
           <span id="playLabel">Sign in with X to play</span>
         </a>
+        <!-- A plain link to the file; home.js opens it in a player on the page. -->
+        <a class="btn btn-ghost" id="trailerOpen" href="/assets/web/trailer/neegy-trailer-720.mp4?v=2">
+          <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3.5v17l15-8.5z"/></svg>
+          <span>Watch trailer</span>
+        </a>
         <a class="btn btn-ghost" href="#game">See the arena</a>
       </div>
       <p class="cta-note" id="ctaNote">Your X handle becomes your name on the leaderboard.</p>
     </div>
 
-    <div class="hero-figure">
-      <div class="frame">
-        <p class="readout tl"><span class="dot">●</span> LIVE <b>1v1 · 3v3 · 5v5</b></p>
-        <img class="hero-char" src="/assets/web/game/hero-fire.webp" width="480" height="835"
-             alt="The gold Neegy character in a firing stance, rifle raised" />
-        <p class="readout br">RIG <b>17 clips</b> · ARENA <b>104m</b></p>
-      </div>
-    </div>
   </div>
+  <button class="hero-pause" id="heroPause" type="button" aria-label="Pause background video" hidden>
+    <svg class="i-pause" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>
+    <svg class="i-play" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3.5v17l15-8.5z"/></svg>
+  </button>
 </header>
 
-<!-- ============ trailer: loops silently until someone asks for sound ============ -->
-<section class="trailer" id="trailer" aria-label="Neegy trailer">
-  <div class="trailer-frame">
-    <video id="trailerVideo" width="1920" height="1080" playsinline controls preload="none"
-           poster="/assets/web/trailer/poster.webp?v=1"
-           src="/assets/web/trailer/neegy-trailer-720.mp4?v=2"></video>
-    <button class="btn btn-play trailer-sound" id="trailerSound" type="button" hidden>
-      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3.5v17l15-8.5z"/></svg>
-      <span>Watch with sound</span>
-    </button>
-  </div>
-  <p class="cta-note trailer-note">Animated scenes and in-game footage · 30 seconds</p>
-</section>
+<dialog class="trailer-box" id="trailerBox" aria-label="Neegy trailer">
+  <video id="trailerVideo" playsinline controls preload="none"></video>
+  <button class="trailer-x" id="trailerClose" type="button" aria-label="Close trailer">&times;</button>
+</dialog>
 
 <!-- ============ what you actually get ============ -->
 <div class="strip">
@@ -203,7 +198,7 @@
   </div>
 </footer>
 
-<script src="/home.js?v=12"></script>
+<script src="/home.js?v=13"></script>
   <script src="/beta.js?v=1"></script>
 </body>
 </html>

@@ -91,65 +91,85 @@
 
   resolvePlayState();
 
-  // ---------- trailer ----------
+  // ---------- hero background and trailer ----------
   //
-  // Without this script the video is a plain player with controls. With it, the
-  // trailer loops silently while on screen and the button restarts it with
-  // sound. Nothing is downloaded until the section is close to view.
-  function setupTrailer() {
-    var video = document.getElementById("trailerVideo");
-    var button = document.getElementById("trailerSound");
-    if (!video || !button || !window.IntersectionObserver) return;
+  // Both are extras: without this script the hero shows a still and the
+  // trailer button is a link to the video file.
+  var DIR = "/assets/web/trailer/";
+  var net = navigator.connection || {};
+  var hero = document.getElementById("heroVideo");
+  var pauseBtn = document.getElementById("heroPause");
+  var onScreen = true;
+  var trailerIsOpen = false;
+  // Someone who asked for less motion or less data starts on the still, and
+  // can still press play.
+  var paused = !!net.saveData || matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    var net = navigator.connection || {};
-    var calm = net.saveData || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    var watching = false; // true while someone is watching with sound
-
-    if (innerWidth * (window.devicePixelRatio || 1) > 1400 && !net.saveData) {
-      video.src = "/assets/web/trailer/neegy-trailer-1080.mp4?v=2";
+  function syncHero() {
+    pauseBtn.classList.toggle("paused", paused);
+    pauseBtn.setAttribute("aria-label", (paused ? "Play" : "Pause") + " background video");
+    if (paused || !onScreen || trailerIsOpen) {
+      hero.pause();
+      return;
     }
-
-    function ambient() {
-      watching = false;
-      video.controls = false;
-      video.muted = true;
-      video.loop = true;
-      button.hidden = false;
-    }
-    function play() {
-      var p = video.play();
-      if (p) p.catch(function () { /* autoplay refused: the poster and button remain */ });
-    }
-
-    ambient();
-    button.addEventListener("click", function () {
-      watching = true;
-      button.hidden = true;
-      video.loop = false;
-      video.muted = false;
-      video.controls = true;
-      video.currentTime = 0;
-      play();
-      video.focus();
-    });
-    video.addEventListener("ended", function () {
-      ambient();
-      if (!calm) play();
-    });
-
-    new IntersectionObserver(function (entries) {
-      var entry = entries[entries.length - 1];
-      if (watching) {
-        // someone listening may scroll a little; stop only once it is gone
-        if (!entry.isIntersecting) video.pause();
-      } else if (entry.intersectionRatio < 0.25) {
-        video.pause();
-      } else if (!calm) {
-        play();
-      }
-    }, { threshold: [0, 0.25] }).observe(video);
+    if (!hero.getAttribute("src")) pickHeroFile();
+    var p = hero.play();
+    if (p) p.catch(function () { /* autoplay refused: the still remains */ });
   }
 
-  setupTrailer();
+  var upright = matchMedia("(max-aspect-ratio: 1/1)");
+  function pickHeroFile() {
+    hero.src = DIR + (upright.matches ? "hero-tall" : "hero-wide") + ".mp4?v=1";
+  }
+
+  if (hero && pauseBtn) {
+    hero.muted = true; // iOS checks the property, not only the attribute
+    hero.addEventListener("playing", function () { hero.classList.add("on"); });
+    pauseBtn.hidden = false;
+    pauseBtn.addEventListener("click", function () { paused = !paused; syncHero(); });
+    if (upright.addEventListener) {
+      upright.addEventListener("change", function () {
+        if (!hero.getAttribute("src")) return;
+        hero.classList.remove("on");
+        pickHeroFile();
+        syncHero();
+      });
+    }
+    if (window.IntersectionObserver) {
+      new IntersectionObserver(function (entries) {
+        onScreen = entries[entries.length - 1].isIntersecting;
+        syncHero();
+      }).observe(hero);
+    }
+    syncHero();
+  }
+
+  var box = document.getElementById("trailerBox");
+  var opener = document.getElementById("trailerOpen");
+  var trailer = document.getElementById("trailerVideo");
+  if (box && opener && trailer && box.showModal) {
+    opener.addEventListener("click", function (e) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return; // new tab, as asked
+      e.preventDefault();
+      if (!trailer.getAttribute("src")) {
+        var big = innerWidth * (window.devicePixelRatio || 1) > 1400 && !net.saveData;
+        trailer.src = DIR + (big ? "neegy-trailer-1080" : "neegy-trailer-720") + ".mp4?v=2";
+      }
+      trailerIsOpen = true;
+      if (hero && pauseBtn) syncHero();
+      box.showModal();
+      trailer.currentTime = 0;
+      var p = trailer.play();
+      if (p) p.catch(function () { /* the controls are there */ });
+    });
+    document.getElementById("trailerClose").addEventListener("click", function () { box.close(); });
+    box.addEventListener("click", function (e) { if (e.target === box) box.close(); });
+    trailer.addEventListener("ended", function () { if (!document.fullscreenElement) box.close(); });
+    box.addEventListener("close", function () {
+      trailer.pause();
+      trailerIsOpen = false;
+      if (hero && pauseBtn) syncHero();
+    });
+  }
 
 })();
