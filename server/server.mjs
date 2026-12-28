@@ -66,6 +66,8 @@ const MIME = {
   ".ico": "image/x-icon",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
   ".webm": "video/webm",
   ".woff2": "font/woff2",
 };
@@ -489,6 +491,17 @@ function isFresh(req, headers) {
   return false;
 }
 
+// One "bytes=a-b", "bytes=a-" or "bytes=-n" range. Anything else (several
+// ranges, other units) returns null, which sends the whole file -- always allowed.
+function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header || "");
+  if (!m || (!m[1] && !m[2])) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (m[1] && m[2] && Number(m[2]) < start) return null;
+  return start > end ? "unsatisfiable" : { start, end };
+}
+
 function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel.endsWith("/")) rel += "index.html";
@@ -508,13 +521,33 @@ function serveStatic(req, res, url) {
       res.writeHead(304, headers);
       return res.end();
     }
+    // Video needs byte ranges: Safari will not play a file from a server that
+    // cannot send part of it, and no browser can seek without them.
+    const isVideo = type.startsWith("video/");
+    if (isVideo) headers["Accept-Ranges"] = "bytes";
     if (req.method === "HEAD") {
       res.writeHead(200, { ...headers, "Content-Length": stat.size });
       return res.end();
     }
+    const range = isVideo ? parseRange(req.headers.range, stat.size) : null;
+    if (range === "unsatisfiable") {
+      res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+      return res.end();
+    }
 
-    const stream = fs.createReadStream(full);
-    stream.on("error", () => { if (!res.headersSent) send(res, 500, "Read failed"); });
+    const stream = fs.createReadStream(full, range || undefined);
+    stream.on("error", () => { if (!res.headersSent) send(res, 500, "Read failed"); else res.destroy(); });
+    // Viewers leave mid-video all the time; do not keep the file open for them.
+    res.on("close", () => stream.destroy());
+
+    if (range) {
+      res.writeHead(206, {
+        ...headers,
+        "Content-Length": range.end - range.start + 1,
+        "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}`,
+      });
+      return stream.pipe(res);
+    }
 
     if (COMPRESSIBLE.test(type) && acceptsGzip(req)) {
       // Vary matters: a cache must not hand a gzipped body to a client that

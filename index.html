@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Sora:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/home.css?v=9" />
+<link rel="stylesheet" href="/home.css?v=12" />
 </head>
 <body>
 
@@ -55,6 +55,20 @@
     </div>
   </div>
 </header>
+
+<!-- ============ trailer: loops silently until someone asks for sound ============ -->
+<section class="trailer" id="trailer" aria-label="Neegy trailer">
+  <div class="trailer-frame">
+    <video id="trailerVideo" width="1920" height="1080" playsinline controls preload="none"
+           poster="/assets/web/trailer/poster.webp?v=1"
+           src="/assets/web/trailer/neegy-trailer-720.mp4?v=1"></video>
+    <button class="btn btn-play trailer-sound" id="trailerSound" type="button" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3.5v17l15-8.5z"/></svg>
+      <span>Watch with sound</span>
+    </button>
+  </div>
+  <p class="cta-note trailer-note">Animated scenes and in-game footage · 30 seconds</p>
+</section>
 
 <!-- ============ what you actually get ============ -->
 <div class="strip">
@@ -189,7 +203,7 @@
   </div>
 </footer>
 
-<script src="/home.js?v=9"></script>
+<script src="/home.js?v=11"></script>
   <script src="/beta.js?v=1"></script>
 </body>
 </html>

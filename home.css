@@ -238,6 +238,19 @@ section { padding-block: var(--stack); position: relative; }
 .readout.br { bottom: 4px; right: 56px; text-align: right; }
 .readout .dot { color: var(--gold); }
 
+/* ---------- trailer ---------- */
+
+/* Full width, but never taller than the screen: the whole picture has to fit. */
+.trailer { padding-block: 0 26px; background: #000; border-top: 1px solid var(--line); }
+.trailer-frame { position: relative; width: min(100%, calc(94svh * 16 / 9)); margin-inline: auto; }
+.trailer video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
+.btn.trailer-sound { position: absolute; right: 3%; bottom: 13%; width: auto; white-space: nowrap; }
+.trailer-sound[hidden] { display: none; }
+.trailer-note { text-align: center; margin: 16px 0 0; padding-inline: var(--gutter); }
+@media (max-width: 520px) {
+  .btn.trailer-sound { width: auto; padding: 8px 12px; font-size: 0.7rem; gap: 7px; }
+}
+
 /* ---------- stat strip ---------- */
 
 .strip {

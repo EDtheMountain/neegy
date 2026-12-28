@@ -91,4 +91,65 @@
 
   resolvePlayState();
 
+  // ---------- trailer ----------
+  //
+  // Without this script the video is a plain player with controls. With it, the
+  // trailer loops silently while on screen and the button restarts it with
+  // sound. Nothing is downloaded until the section is close to view.
+  function setupTrailer() {
+    var video = document.getElementById("trailerVideo");
+    var button = document.getElementById("trailerSound");
+    if (!video || !button || !window.IntersectionObserver) return;
+
+    var net = navigator.connection || {};
+    var calm = net.saveData || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var watching = false; // true while someone is watching with sound
+
+    if (innerWidth * (window.devicePixelRatio || 1) > 1400 && !net.saveData) {
+      video.src = "/assets/web/trailer/neegy-trailer-1080.mp4?v=1";
+    }
+
+    function ambient() {
+      watching = false;
+      video.controls = false;
+      video.muted = true;
+      video.loop = true;
+      button.hidden = false;
+    }
+    function play() {
+      var p = video.play();
+      if (p) p.catch(function () { /* autoplay refused: the poster and button remain */ });
+    }
+
+    ambient();
+    button.addEventListener("click", function () {
+      watching = true;
+      button.hidden = true;
+      video.loop = false;
+      video.muted = false;
+      video.controls = true;
+      video.currentTime = 0;
+      play();
+      video.focus();
+    });
+    video.addEventListener("ended", function () {
+      ambient();
+      if (!calm) play();
+    });
+
+    new IntersectionObserver(function (entries) {
+      var entry = entries[entries.length - 1];
+      if (watching) {
+        // someone listening may scroll a little; stop only once it is gone
+        if (!entry.isIntersecting) video.pause();
+      } else if (entry.intersectionRatio < 0.25) {
+        video.pause();
+      } else if (!calm) {
+        play();
+      }
+    }, { threshold: [0, 0.25] }).observe(video);
+  }
+
+  setupTrailer();
+
 })();

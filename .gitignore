@@ -25,6 +25,8 @@ arena3d/assets/generated/
 arena3d/assets/shooter_pack_textures/
 # Kenney weapon pack source; the gun is already bone-parented into the glb (6.5MB)
 arena3d/assets/weapon_pack/
+# Trailer source clips and drafts; the site ships assets/web/trailer/ only
+/trailer/
 # Blender working files (34MB)
 Blender/
 
