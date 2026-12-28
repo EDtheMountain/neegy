@@ -1,10 +1,14 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=38";
-import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=38";
-import { submitMatchResult } from "/arena3d/account.js?v=38";
-import * as MP from "/arena3d/mp.js?v=38";
-import { mp } from "/arena3d/mp.js?v=38";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=40";
+import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=40";
+import { submitMatchResult } from "/arena3d/account.js?v=40";
+import * as MP from "/arena3d/mp.js?v=40";
+import { mp } from "/arena3d/mp.js?v=40";
+import * as GFX from "/arena3d/gfx.js?v=40";
+import * as WORLD from "/arena3d/world.js?v=40";
+import { Effects } from "/arena3d/fx.js?v=40";
+import { createHud } from "/arena3d/hud.js?v=40";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
@@ -31,6 +35,8 @@ const reviveCount = document.getElementById("reviveCount");
 const reviveTimerFill = document.getElementById("reviveTimerFill");
 const debugReadout = document.getElementById("debugReadout");
 const crosshair = document.getElementById("crosshair");
+// developer overlay: add ?debug to the URL
+const DEBUG_READOUT = new URLSearchParams(location.search).has("debug");
 
 // ---------- tunables ----------
 const ARENA_HALF = 52; // twice the old play area -- squads spawn on opposite ends and have to close the distance
@@ -79,25 +85,18 @@ const MAX_STRUCTURES = 8;
 const STRUCT_HP = 60;
 
 // ---------- renderer / scene / camera ----------
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
 
-const HORIZON_COLOR = 0xbfe0ff; // bright midday sky blue
+GFX.installAtmosphere(); // patches the fog shader, so it has to precede every material
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(HORIZON_COLOR);
-scene.fog = new THREE.Fog(HORIZON_COLOR, 42, 92);
+scene.fog = new THREE.Fog(GFX.HORIZON_COLOR, 50, 170);
+GFX.buildSky(renderer, scene);
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 320);
-
-function resize() {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-}
-window.addEventListener("resize", resize);
-resize();
 
 // ---------- procedural textures (canvas-generated, no external image files) ----------
 function makeCanvasTexture(size, draw) {
@@ -115,187 +114,10 @@ function hexToCss(hex) {
   return "#" + hex.toString(16).padStart(6, "0");
 }
 
-const grassTex = makeCanvasTexture(256, (c, s) => {
-  c.fillStyle = "#5aa845";
-  c.fillRect(0, 0, s, s);
-  for (let i = 0; i < 55; i++) {
-    const x = Math.random() * s, y = Math.random() * s, r = 10 + Math.random() * 26;
-    c.fillStyle = Math.random() < 0.5 ? "rgba(70,150,55,0.35)" : "rgba(100,190,80,0.3)";
-    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
-  }
-  for (let i = 0; i < 1400; i++) {
-    const x = Math.random() * s, y = Math.random() * s;
-    c.fillStyle = Math.random() < 0.5 ? "rgba(40,95,35,0.35)" : "rgba(150,210,110,0.28)";
-    c.fillRect(x, y, 1.6, 1.6 + Math.random() * 2.5);
-  }
-});
+const surfaces = GFX.buildSurfaces();
+const noiseTex = GFX.buildNoiseTexture();
 
-const rockTex = makeCanvasTexture(256, (c, s) => {
-  c.fillStyle = "#767f8c";
-  c.fillRect(0, 0, s, s);
-  for (let i = 0; i < 260; i++) {
-    const x = Math.random() * s, y = Math.random() * s;
-    c.fillStyle = Math.random() < 0.5 ? "rgba(50,56,66,0.4)" : "rgba(160,168,178,0.3)";
-    c.beginPath();
-    c.moveTo(x, y);
-    c.lineTo(x + Math.random() * 22 - 11, y + Math.random() * 22 - 11);
-    c.lineTo(x + Math.random() * 22 - 11, y + Math.random() * 22 - 11);
-    c.closePath();
-    c.fill();
-  }
-  const grad = c.createLinearGradient(0, 0, 0, s);
-  grad.addColorStop(0, "rgba(255,255,255,0.96)");
-  grad.addColorStop(0.42, "rgba(255,255,255,0.4)");
-  grad.addColorStop(0.58, "rgba(255,255,255,0)");
-  c.fillStyle = grad;
-  c.fillRect(0, 0, s, s);
-});
-
-function makeWoodTexture(base, line, hi) {
-  return makeCanvasTexture(256, (c, s) => {
-    c.fillStyle = base;
-    c.fillRect(0, 0, s, s);
-    const plankH = s / 5;
-    for (let y = 0; y < s; y += plankH) {
-      c.globalAlpha = 0.35;
-      c.fillStyle = hi;
-      c.fillRect(0, y, s, 3);
-      c.globalAlpha = 1;
-      c.strokeStyle = line;
-      c.lineWidth = 2;
-      c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke();
-      for (let i = 0; i < 3; i++) {
-        const gy = y + Math.random() * plankH;
-        c.strokeStyle = "rgba(0,0,0,0.12)";
-        c.lineWidth = 1;
-        c.beginPath();
-        c.moveTo(0, gy);
-        c.bezierCurveTo(s * 0.3, gy + 4, s * 0.7, gy - 4, s, gy);
-        c.stroke();
-      }
-    }
-  });
-}
-const wallWoodTex = makeWoodTexture("#c9772f", "#8a4f1e", "#e8a55c");
-
-function makeBrickTexture(base, line) {
-  return makeCanvasTexture(256, (c, s) => {
-    c.fillStyle = base;
-    c.fillRect(0, 0, s, s);
-    const bh = s / 7, bw = s / 3.4;
-    c.strokeStyle = line;
-    c.lineWidth = 3;
-    let row = 0;
-    for (let y = 0; y < s; y += bh) {
-      const offset = (row % 2) * (bw / 2);
-      for (let x = -bw; x < s + bw; x += bw) {
-        c.strokeRect(x + offset, y, bw, bh);
-        c.fillStyle = `rgba(0,0,0,${Math.random() * 0.06})`;
-        c.fillRect(x + offset, y, bw, bh);
-        c.fillStyle = base;
-      }
-      row++;
-    }
-  });
-}
-
-function makeShingleTexture(base) {
-  return makeCanvasTexture(256, (c, s) => {
-    c.fillStyle = base;
-    c.fillRect(0, 0, s, s);
-    c.strokeStyle = "rgba(0,0,0,0.3)";
-    let row = 0;
-    for (let y = 0; y < s; y += s / 9) {
-      const offset = (row % 2) * 10;
-      c.lineWidth = 1.5;
-      c.beginPath(); c.moveTo(0, y); c.lineTo(s, y); c.stroke();
-      for (let x = -10; x < s + 10; x += 20) {
-        c.beginPath(); c.moveTo(x + offset, y); c.lineTo(x + offset, y + s / 9); c.stroke();
-      }
-      row++;
-    }
-  });
-}
-
-const crateTex = makeCanvasTexture(256, (c, s) => {
-  c.fillStyle = "#9aa4ad";
-  c.fillRect(0, 0, s, s);
-  c.strokeStyle = "#5c6873";
-  c.lineWidth = 6;
-  c.strokeRect(4, 4, s - 8, s - 8);
-  c.beginPath();
-  c.moveTo(4, 4); c.lineTo(s - 4, s - 4);
-  c.moveTo(s - 4, 4); c.lineTo(4, s - 4);
-  c.lineWidth = 4;
-  c.stroke();
-});
-
-const asphaltTex = makeCanvasTexture(256, (c, s) => {
-  c.fillStyle = "#54595f";
-  c.fillRect(0, 0, s, s);
-  for (let i = 0; i < 500; i++) {
-    const x = Math.random() * s, y = Math.random() * s;
-    c.fillStyle = Math.random() < 0.5 ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.05)";
-    c.fillRect(x, y, 1.5, 1.5);
-  }
-});
-
-const skyTex = makeCanvasTexture(128, (c, s) => {
-  const g = c.createLinearGradient(0, 0, 0, s);
-  g.addColorStop(0, "#2f7fd6");
-  g.addColorStop(0.45, "#6fb3ec");
-  g.addColorStop(0.75, "#a9d8f5");
-  g.addColorStop(1, "#e8f6ff");
-  c.fillStyle = g;
-  c.fillRect(0, 0, s, s);
-});
-skyTex.wrapS = THREE.ClampToEdgeWrapping;
-skyTex.wrapT = THREE.ClampToEdgeWrapping;
-const sky = new THREE.Mesh(
-  new THREE.SphereGeometry(150, 16, 16),
-  new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
-);
-scene.add(sky);
-
-// ---------- atmosphere: sun glow, drifting clouds, distant birds ----------
-const sunGlowTex = makeCanvasTexture(128, (c, s) => {
-  const g = c.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  g.addColorStop(0, "rgba(255,255,244,1)");
-  g.addColorStop(0.35, "rgba(255,246,214,0.85)");
-  g.addColorStop(1, "rgba(255,246,214,0)");
-  c.fillStyle = g;
-  c.fillRect(0, 0, s, s);
-});
-const sunDir = new THREE.Vector3(24, 34, -14).normalize();
-const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: sunGlowTex, fog: false, transparent: true, depthWrite: false }));
-sunSprite.position.copy(sunDir.multiplyScalar(140));
-sunSprite.scale.set(38, 38, 1);
-scene.add(sunSprite);
-
-const cloudTex = makeCanvasTexture(128, (c, s) => {
-  c.fillStyle = "rgba(255,255,255,0)";
-  c.fillRect(0, 0, s, s);
-  for (let i = 0; i < 6; i++) {
-    const x = s * 0.25 + Math.random() * s * 0.5, y = s * 0.4 + Math.random() * s * 0.25, r = s * (0.16 + Math.random() * 0.12);
-    const g = c.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, "rgba(255,244,232,0.85)");
-    g.addColorStop(1, "rgba(255,244,232,0)");
-    c.fillStyle = g;
-    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
-  }
-});
-const cloudMat = new THREE.SpriteMaterial({ map: cloudTex, fog: true, transparent: true, depthWrite: false, opacity: 0.8 });
-const CLOUD_SPAN = ARENA_HALF * 3.2;
-const clouds = [];
-for (let i = 0; i < 9; i++) {
-  const sprite = new THREE.Sprite(cloudMat.clone());
-  const scale = 14 + Math.random() * 14;
-  sprite.scale.set(scale * 1.6, scale, 1);
-  sprite.position.set((Math.random() - 0.5) * CLOUD_SPAN, 22 + Math.random() * 14, (Math.random() - 0.5) * CLOUD_SPAN);
-  scene.add(sprite);
-  clouds.push({ sprite, speed: 0.15 + Math.random() * 0.25 });
-}
-
+// ---------- distant birds (sky, clouds and sun are baked by gfx.js) ----------
 const birdTex = makeCanvasTexture(64, (c, s) => {
   c.strokeStyle = "#181820";
   c.lineWidth = 4;
@@ -321,10 +143,6 @@ for (let i = 0; i < 6; i++) {
 }
 
 function updateAtmosphere(dt) {
-  for (const c of clouds) {
-    c.sprite.position.x += c.speed * dt;
-    if (c.sprite.position.x > CLOUD_SPAN / 2) c.sprite.position.x = -CLOUD_SPAN / 2;
-  }
   for (const b of birds) {
     b.angle += b.speed * dt * 0.3;
     b.flapPhase += dt * 6;
@@ -334,101 +152,51 @@ function updateAtmosphere(dt) {
 }
 
 // ---------- lighting ----------
-// midday palette: bright blue sky fill, clean white-yellow high sun
-scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x6b8f4e, 1.0));
-const sun = new THREE.DirectionalLight(0xfff6da, 1.5);
-sun.position.set(24, 34, -14);
+// Low golden-hour sun; the sky cube map supplies the fill light.
+scene.add(new THREE.HemisphereLight(0x9db4dc, 0x4a3c22, 0.35));
+const sun = new THREE.DirectionalLight(0xffc98c, 4.6);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -ARENA_HALF - 6;
-sun.shadow.camera.right = ARENA_HALF + 6;
-sun.shadow.camera.top = ARENA_HALF + 6;
-sun.shadow.camera.bottom = -ARENA_HALF - 6;
+// The shadow box follows the camera instead of covering the whole arena, which
+// spends the same map on a third of the area -- so shadows are ~2x sharper.
+const SHADOW_HALF = 34;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -SHADOW_HALF;
+sun.shadow.camera.right = sun.shadow.camera.top = SHADOW_HALF;
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 80;
-sun.shadow.bias = -0.0025;
-scene.add(sun);
+sun.shadow.camera.far = 140;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.05;
+sun.shadow.radius = 2.5;
+scene.add(sun, sun.target);
+
+const _look = new THREE.Vector3();
+const _sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), GFX.SUN_DIR).normalize();
+const _sunUp = new THREE.Vector3().crossVectors(GFX.SUN_DIR, _sunRight).normalize();
+function updateSun() {
+  camera.getWorldDirection(_look);
+  _look.y = 0;
+  _look.normalize().multiplyScalar(SHADOW_HALF * 0.55).add(camera.position);
+  _look.y = 0;
+  // move in whole shadow-map texels, or every edge shimmers as you walk
+  const texel = (SHADOW_HALF * 2) / sun.shadow.mapSize.x;
+  const r = _look.dot(_sunRight), u = _look.dot(_sunUp);
+  _look.addScaledVector(_sunRight, Math.round(r / texel) * texel - r);
+  _look.addScaledVector(_sunUp, Math.round(u / texel) * texel - u);
+  sun.target.position.copy(_look);
+  sun.position.copy(_look).addScaledVector(GFX.SUN_DIR, 70);
+}
 
 // ---------- ground + backdrop mountains + road ----------
-const groundTex = grassTex.clone();
-groundTex.needsUpdate = true;
-groundTex.repeat.set(ARENA_HALF * 2.6 / 3.2, ARENA_HALF * 2.6 / 3.2);
-const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 });
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_HALF * 2.6, ARENA_HALF * 2.6), groundMat);
+const GROUND_SIZE = 260;
+const groundMat = GFX.surfaceMaterial(surfaces.ground, GROUND_SIZE / 7, GROUND_SIZE / 7);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE), groundMat);
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-const roadTexInst = asphaltTex.clone();
-roadTexInst.needsUpdate = true;
-roadTexInst.repeat.set(2, ARENA_HALF * 2.6 / 6);
-const roadMat = new THREE.MeshStandardMaterial({ map: roadTexInst, roughness: 0.95 });
-const road = new THREE.Mesh(new THREE.PlaneGeometry(5.5, ARENA_HALF * 2.6), roadMat);
-road.rotation.x = -Math.PI / 2;
-road.position.y = 0.01;
-road.receiveShadow = true;
-scene.add(road);
-const stripeMat = new THREE.MeshBasicMaterial({ color: 0xffe86a });
-for (let z = -ARENA_HALF * 1.2; z < ARENA_HALF * 1.2; z += 4) {
-  const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 1.8), stripeMat);
-  stripe.rotation.x = -Math.PI / 2;
-  stripe.position.set(0, 0.015, z);
-  scene.add(stripe);
-}
+const roadLen = ARENA_HALF * 2.9;
+const road = WORLD.createRoad(scene, GFX.surfaceMaterial(surfaces.asphalt, 1.4, roadLen / 4), noiseTex, 5.5, roadLen);
 
-function makeMountain(x, z, radius, height, colorTint) {
-  // multi-ring jitter (more wobble low down, less near the summit) instead of
-  // a single perturbed ring, so the silhouette reads as craggy rock rather
-  // than a smooth, obviously-perfect cone
-  const geo = new THREE.ConeGeometry(radius, height, 9, 5);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    if (y < height / 2 - 0.1) {
-      const t = (y + height / 2) / height; // 0 at base, ~1 near the tip
-      const jitterAmt = radius * (0.24 - t * 0.14);
-      pos.setX(i, pos.getX(i) + (Math.random() - 0.5) * jitterAmt);
-      pos.setZ(i, pos.getZ(i) + (Math.random() - 0.5) * jitterAmt);
-      pos.setY(i, y + (Math.random() - 0.5) * height * 0.025);
-    }
-  }
-  geo.computeVertexNormals();
-  const tex = rockTex.clone();
-  tex.needsUpdate = true;
-  tex.repeat.set(3, 1);
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, color: colorTint });
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, height / 2 - 0.4, z);
-  m.receiveShadow = true;
-  scene.add(m);
-}
-
-// a ring of primary peaks, each with 1-2 smaller companion peaks clustered
-// around it, reads as an actual mountain range instead of a row of cones
-const MOUNTAIN_TINTS = [0xc7d1e0, 0xaebad0, 0x97a6c2];
-const ring = ARENA_HALF * 1.5;
-const peakCount = 9;
-for (let i = 0; i < peakCount; i++) {
-  const a = (i / peakCount) * Math.PI * 2 + Math.random() * 0.25;
-  const r = ring + Math.random() * 10;
-  const baseX = Math.cos(a) * r, baseZ = Math.sin(a) * r;
-  const mainR = 10 + Math.random() * 7;
-  const mainH = 16 + Math.random() * 14;
-  const tint = MOUNTAIN_TINTS[i % MOUNTAIN_TINTS.length];
-  makeMountain(baseX, baseZ, mainR, mainH, tint);
-
-  const companions = 1 + Math.floor(Math.random() * 2);
-  for (let c = 0; c < companions; c++) {
-    const offX = (Math.random() - 0.5) * mainR * 1.6;
-    const offZ = (Math.random() - 0.5) * mainR * 1.6;
-    makeMountain(
-      baseX + offX, baseZ + offZ,
-      mainR * (0.45 + Math.random() * 0.3),
-      mainH * (0.5 + Math.random() * 0.35),
-      tint
-    );
-  }
-}
+WORLD.createMountains(scene, GFX.surfaceMaterial(surfaces.rock, 7, 3), ARENA_HALF * 1.85);
 
 // A walkable building: a doorway on the near side (-Z) and a matching
 // opening on the far side (+Z) so you can actually walk through it —
@@ -443,12 +211,8 @@ function makeBuilding(x, z, w, d, h, wallColor, roofColor) {
   const doorW = Math.min(1.6, w * 0.4);
   const doorH = h * 0.8;
 
-  const brickTexBase = makeBrickTexture(hexToCss(wallColor), "rgba(0,0,0,0.35)");
   function wallMatFor(lengthHint) {
-    const t = brickTexBase.clone();
-    t.needsUpdate = true;
-    t.repeat.set(Math.max(1, Math.round(lengthHint / 1.4)), Math.max(1, Math.round(h / 1.4)));
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.92 });
+    return GFX.surfaceMaterial(surfaces.brick, Math.max(1, Math.round(lengthHint / 2)), Math.max(1, Math.round(h / 2)), { color: wallColor });
   }
 
   function addWallSeg(cx, cz, segW, segD) {
@@ -492,9 +256,7 @@ function makeBuilding(x, z, w, d, h, wallColor, roofColor) {
   const halfW = w / 2 + overhang;
   const panelLen = Math.hypot(halfW, peakH);
   const angle = Math.atan2(peakH, halfW);
-  const shingleTex = makeShingleTexture(hexToCss(roofColor));
-  shingleTex.repeat.set(Math.max(1, Math.round(d / 2)), 1);
-  const roofMat = new THREE.MeshStandardMaterial({ map: shingleTex, roughness: 0.85 });
+  const roofMat = GFX.surfaceMaterial(surfaces.shingle, Math.max(1, Math.round(d / 2)), 2, { color: roofColor });
   const panelGeo = new THREE.BoxGeometry(panelLen, 0.12, d + overhang * 2);
   const roofLeft = new THREE.Mesh(panelGeo, roofMat);
   roofLeft.rotation.z = angle;
@@ -507,17 +269,47 @@ function makeBuilding(x, z, w, d, h, wallColor, roofColor) {
   roofRight.castShadow = true;
   group.add(roofRight);
 
-  const snowCap = new THREE.Mesh(
+  const ridge = new THREE.Mesh(
     new THREE.BoxGeometry(0.4, 0.14, d + overhang * 2),
-    new THREE.MeshStandardMaterial({ color: 0xf3f7ff, roughness: 0.75 })
+    new THREE.MeshStandardMaterial({ color: 0x3b2718, roughness: 0.8 })
   );
-  snowCap.position.set(0, h + peakH + 0.07, 0);
-  snowCap.castShadow = true;
-  group.add(snowCap);
+  ridge.position.set(0, h + peakH + 0.07, 0);
+  ridge.castShadow = true;
+  group.add(ridge);
 
-  const gableMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9, side: THREE.DoubleSide });
+  // stone plinth, corner posts and a chimney -- all flush enough with the
+  // walls that the existing collision boxes still describe the building
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x4a3220, roughness: 0.85 });
+  const stoneMat = GFX.surfaceMaterial(surfaces.rock, 3, 0.4, { color: 0xb0a490 });
+  for (const sx of [-1, 1]) {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(wallThick + 0.12, 0.42, d + 0.3), stoneMat);
+    plinth.position.set(sx * w / 2, 0.21, 0);
+    plinth.receiveShadow = true;
+    group.add(plinth);
+    for (const sz of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.38, h, 0.38), trimMat);
+      post.position.set(sx * w / 2, h / 2, sz * d / 2);
+      post.castShadow = true;
+      group.add(post);
+    }
+  }
+  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.6, peakH + 1.1, 0.6), GFX.surfaceMaterial(surfaces.brick, 1, 2, { color: 0x9a5a3c }));
+  chimney.position.set(w * 0.24, h + (peakH + 1.1) / 2, d * 0.28);
+  chimney.castShadow = true;
+  group.add(chimney);
+
+  // a lit lantern over each doorway; bloom gives it the glow
+  const lanternMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.7, 1.0) });
+  for (const sz of [-1, 1]) {
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.16), lanternMat);
+    lantern.position.set(0, doorH + 0.32, sz * (d / 2 + 0.26));
+    group.add(lantern);
+  }
+
+  const gableMat = GFX.surfaceMaterial(surfaces.wood, w / 2.2, peakH / 1.4, { side: THREE.DoubleSide });
   const gableGeo = new THREE.BufferGeometry();
   gableGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-w / 2, 0, 0, w / 2, 0, 0, 0, peakH, 0]), 3));
+  gableGeo.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1], 2));
   gableGeo.setIndex([0, 1, 2]);
   gableGeo.computeVertexNormals();
   const gableFront = new THREE.Mesh(gableGeo, gableMat);
@@ -529,8 +321,8 @@ function makeBuilding(x, z, w, d, h, wallColor, roofColor) {
 
   // windows along both long side walls
   const winW = 0.85, winH = 0.9, winY = h * 0.58;
-  const winGlassMat = new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.25, metalness: 0.1, emissive: 0x224466, emissiveIntensity: 0.15 });
-  const winFrameMat = new THREE.MeshStandardMaterial({ color: 0xfff8e6, roughness: 0.6 });
+  const winGlassMat = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.08, metalness: 0.2, emissive: 0xffa04a, emissiveIntensity: 1.5 });
+  const winFrameMat = new THREE.MeshStandardMaterial({ color: 0xcdbd9f, roughness: 0.6 });
   for (const side of [-1, 1]) {
     const faceX = side * (w / 2 + wallThick / 2 + 0.02);
     for (const wz of [-d * 0.27, d * 0.27]) {
@@ -560,15 +352,29 @@ const buildings = [
   makeBuilding(15 * SPREAD, -11 * SPREAD, 4.2, 8, 4, 0xc28a52, 0x71431f),
 ].flat();
 
+const crateMat = GFX.surfaceMaterial(surfaces.metal, 1, 1, { metalness: 1 });
+const crateFrameMat = new THREE.MeshStandardMaterial({ color: 0x3c4146, roughness: 0.45, metalness: 0.8 });
 function makeCrate(x, z, s) {
-  const tex = crateTex.clone();
-  tex.needsUpdate = true;
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88 });
-  const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat);
-  m.position.set(x, s / 2, z);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  scene.add(m);
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(s * 0.95, s * 0.95, s * 0.95), crateMat);
+  body.position.y = s / 2;
+  body.castShadow = body.receiveShadow = true;
+  group.add(body);
+  // raised steel frame: twelve edges, one instanced draw
+  const t = s * 0.09, e = s / 2 - t / 2;
+  const frame = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), crateFrameMat, 12);
+  const m = new THREE.Matrix4();
+  let n = 0;
+  for (const a of [-e, e]) for (const b of [-e, e]) {
+    frame.setMatrixAt(n++, m.makeScale(s, t, t).setPosition(0, s / 2 + a, b));
+    frame.setMatrixAt(n++, m.makeScale(t, s, t).setPosition(a, s / 2, b));
+    frame.setMatrixAt(n++, m.makeScale(t, t, s).setPosition(a, s / 2 + b, 0));
+  }
+  frame.computeBoundingSphere();
+  frame.castShadow = frame.receiveShadow = true;
+  group.add(frame);
+  group.position.set(x, 0, z);
+  scene.add(group);
   return { x1: x - s / 2, x2: x + s / 2, z1: z - s / 2, z2: z + s / 2, h: s };
 }
 const crates = [
@@ -580,30 +386,10 @@ const crates = [
 // scattered pine trees — visual variety plus light cover away from the
 // buildings/crate clusters, thin trunk collision so they're a peek-around
 // obstacle rather than a wall
-const treeTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5a3d22, roughness: 0.9 });
-const treeFoliageMat = new THREE.MeshStandardMaterial({ color: 0x2f6b3a, roughness: 0.95 });
-function makeTree(x, z, scale) {
-  const group = new THREE.Group();
-  const trunkH = 1.6 * scale, trunkR = 0.14 * scale;
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(trunkR * 0.8, trunkR, trunkH, 7), treeTrunkMat);
-  trunk.position.y = trunkH / 2;
-  trunk.castShadow = true;
-  trunk.receiveShadow = true;
-  group.add(trunk);
-
-  for (let i = 0; i < 3; i++) {
-    const tierH = 1.1 * scale * (1 - i * 0.12);
-    const tierR = 0.85 * scale * (1 - i * 0.22);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(tierR, tierH, 8), treeFoliageMat);
-    cone.position.y = trunkH + i * tierH * 0.55 + tierH * 0.4;
-    cone.castShadow = true;
-    cone.receiveShadow = true;
-    group.add(cone);
-  }
-  group.position.set(x, 0, z);
-  scene.add(group);
-  const r = trunkR * 1.6;
-  return { x1: x - r, x2: x + r, z1: z - r, z2: z + r, h: trunkH * 0.9 };
+// (the trees themselves are drawn as one instanced mesh, see `pines` below)
+function treeBlocker(x, z, scale) {
+  const r = 0.14 * scale * 1.6;
+  return { x1: x - r, x2: x + r, z1: z - r, z2: z + r, h: 1.6 * scale * 0.9 };
 }
 const treeSpotsScaled = [
   [-20, -18, 1.1], [-22, -6, 0.9], [-19, 6, 1.0],
@@ -619,17 +405,17 @@ const treeSpotsOuter = [
   [32, -9, 1.0], [35, 13, 1.1], [40, -3, 0.9],
   [-6, 34, 1.0], [8, -34, 1.05], [-28, -30, 0.95], [27, 30, 1.0],
 ];
-const trees = [
-  ...treeSpotsScaled.map(([x, z, scale]) => makeTree(x * SPREAD, z * SPREAD, scale)),
-  ...treeSpotsOuter.map(([x, z, scale]) => makeTree(x, z, scale)),
-];
+const treeSpots = [...treeSpotsScaled.map(([x, z, s]) => [x * SPREAD, z * SPREAD, s]), ...treeSpotsOuter];
+const trees = treeSpots.map(([x, z, s]) => treeBlocker(x, z, s));
+const pines = WORLD.createPines(scene, treeSpots, { layers: 13, perLayer: 13, castShadow: true, seed: 5 });
+const forest = WORLD.createPines(scene, WORLD.forestSpots(ARENA_HALF, 340), { layers: 6, perLayer: 7, castShadow: false, seed: 6 });
 
 // scattered gold ingots — purely decorative, a nod to the character's gold
 // theme, echoing the broken gold props in the reference art. Not solid.
 function makeGoldIngot(x, z, rotY) {
   const mesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.55, 0.24, 0.3),
-    new THREE.MeshStandardMaterial({ color: 0xffc94a, roughness: 0.28, metalness: 0.8, emissive: 0x7a4400, emissiveIntensity: 0.1 })
+    new THREE.MeshStandardMaterial({ color: 0xffc04a, roughness: 0.2, metalness: 1 })
   );
   mesh.position.set(x, 0.12, z);
   mesh.rotation.y = rotY;
@@ -646,13 +432,8 @@ function makeGoldIngot(x, z, rotY) {
 ].forEach(([gx, gz, gr]) => makeGoldIngot(gx * SPREAD, gz * SPREAD, gr));
 
 const platformH = 2.2;
-const platformTex = wallWoodTex.clone();
-platformTex.needsUpdate = true;
-platformTex.repeat.set(3, 3);
-const platformMesh = new THREE.Mesh(
-  new THREE.BoxGeometry(4.5, platformH, 4.5),
-  new THREE.MeshStandardMaterial({ map: platformTex, roughness: 0.85 })
-);
+const woodMat = GFX.surfaceMaterial(surfaces.wood, 2, 1.6);
+const platformMesh = new THREE.Mesh(new THREE.BoxGeometry(4.5, platformH, 4.5), woodMat);
 platformMesh.position.set(0, platformH / 2, 0);
 platformMesh.castShadow = true;
 platformMesh.receiveShadow = true;
@@ -660,55 +441,13 @@ scene.add(platformMesh);
 const centerPlatform = { x1: -2.25, x2: 2.25, z1: -2.25, z2: 2.25, h: platformH };
 
 // ---------- abandoned cars ----------
-// low-poly, boxy on purpose to match the rest of the props -- solid cover
-// scattered along the road and the long walk between the two spawn ends.
-function makeCar(x, z, rotY, bodyColor) {
-  const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.45, metalness: 0.35 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x8fd0ff, roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.7 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.9 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0xcfd4da, roughness: 0.5, metalness: 0.4 });
-
-  const bodyLen = 2.2, bodyW = 1.05, bodyH = 0.6, rideHeight = 0.32;
-
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyLen), bodyMat);
-  lower.position.y = rideHeight + bodyH / 2;
-  lower.castShadow = true;
-  lower.receiveShadow = true;
-  group.add(lower);
-
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.86, 0.48, bodyLen * 0.55), bodyMat);
-  cabin.position.set(0, rideHeight + bodyH + 0.24, -bodyLen * 0.03);
-  cabin.castShadow = true;
-  group.add(cabin);
-
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.9, 0.4, bodyLen * 0.5), glassMat);
-  glass.position.copy(cabin.position);
-  group.add(glass);
-
-  for (const [wx, wz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.26, 12), wheelMat);
-    wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(wx * (bodyW / 2 + 0.01), 0.32, wz * (bodyLen * 0.32));
-    wheel.castShadow = true;
-    group.add(wheel);
-  }
-
-  const bumperF = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 1.04, 0.15, 0.14), trimMat);
-  bumperF.position.set(0, rideHeight + 0.06, bodyLen / 2 + 0.03);
-  group.add(bumperF);
-  const bumperB = bumperF.clone();
-  bumperB.position.z = -bodyLen / 2 - 0.03;
-  group.add(bumperB);
-
-  group.position.set(x, 0, z);
-  group.rotation.y = rotY;
-  scene.add(group);
-
+// solid cover scattered along the road and the long walk between the two spawn
+// ends. This is only the collision footprint; world.js draws the cars.
+function carBlocker(x, z) {
   // square, generous approximation of the rotated footprint (matches the
   // level of collision fidelity used for trees/buildings elsewhere here)
-  const half = bodyLen / 2;
-  return { x1: x - half, x2: x + half, z1: z - half, z2: z + half, h: rideHeight + bodyH + 0.5 };
+  const half = 1.1;
+  return { x1: x - half, x2: x + half, z1: z - half, z2: z + half, h: 1.42 };
 }
 const CAR_COLORS = [0xc0392b, 0x2c6fbb, 0x3a7d3a, 0xd4ac0d, 0x7f8c8d, 0x8e44ad];
 const CAR_SPOTS = [
@@ -718,7 +457,90 @@ const CAR_SPOTS = [
   [-24, -2, 1.1], [-30, 22, 0.6], [24, 6, -1.0], [30, -20, -0.5],
   [-8, -30, 0.4], [10, 30, -0.7],
 ];
-const cars = CAR_SPOTS.map(([x, z, rot], i) => makeCar(x, z, rot, CAR_COLORS[i % CAR_COLORS.length]));
+const cars = CAR_SPOTS.map(([x, z]) => carBlocker(x, z));
+// one wreck on fire on each side of the map, so neither team gets the smoke
+const BURNING_CARS = [4, 6];
+WORLD.createCars(scene, CAR_SPOTS.map(([x, z, rot], i) => [x, z, rot, CAR_COLORS[i % CAR_COLORS.length], BURNING_CARS.includes(i)]));
+const fires = WORLD.createFires(scene, BURNING_CARS.map((i) => {
+  const [x, z, rot] = CAR_SPOTS[i];
+  return [x + Math.sin(rot) * 0.6, 0.72, z + Math.cos(rot) * 0.6]; // out of the engine bay
+}));
+
+const buildingFootprints = [[-28, -20, 4.4, 8.5], [28, 20, 4.8, 9.5], [-26, 24, 4, 7.5], [30, -22, 4.2, 8]]
+  .map(([x, z, w, d]) => ({ x1: x - w / 2 - 0.3, x2: x + w / 2 + 0.3, z1: z - d / 2 - 0.3, z2: z + d / 2 + 0.3 }));
+const grass = WORLD.createGrass(scene, noiseTex, GFX.QUALITY.high.grass, [...buildingFootprints, { x1: -2.3, x2: 2.3, z1: -2.3, z2: 2.3 }, ...crates]);
+const fx = new Effects(scene);
+
+// ---------- graphics quality ----------
+const post = new GFX.PostFX(renderer);
+let qualityChoice = GFX.getQualityChoice();             // "auto" or a level
+let qualityLevel = qualityChoice === "auto" ? GFX.guessQuality(renderer) : qualityChoice;
+let resolutionScale = 1;
+
+function resize() {
+  const q = GFX.QUALITY[qualityLevel];
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.maxPixelRatio) * resolutionScale);
+  renderer.setSize(innerWidth, innerHeight, false); // CSS already stretches the canvas
+  if (q.post) post.configure(renderer.domElement.width, renderer.domElement.height, q);
+  else post.dispose();
+  fx.configure(q, renderer.domElement.height, camera.fov);
+}
+function applyQuality(level) {
+  qualityLevel = level;
+  const q = GFX.QUALITY[level];
+  if (sun.shadow.mapSize.x !== q.shadow) {
+    sun.shadow.mapSize.set(q.shadow, q.shadow);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  }
+  grass.setCount(q.grass);
+  fires.configure(q);
+  road.setReflections(q.reflections);
+  resize();
+}
+window.addEventListener("resize", resize);
+applyQuality(qualityLevel);
+
+// Keep the match playable on whatever machine this is: if frames stay slow for
+// a couple of seconds, first render fewer pixels, then (only when the player
+// has not chosen a level themselves) drop a quality level. It never climbs back
+// mid-match -- bouncing between levels looks worse than either one.
+// Below 30 on purpose: some laptops cap the display at 30Hz to save power, and
+// a machine that is comfortably holding its cap must not be treated as slow.
+const SLOW_FRAME_S = 1 / 27;
+let perfTime = 0, perfFrames = 0, perfWarmup = 2.5;
+function watchFrameRate(rawDt) {
+  if (rawDt > 0.4) return; // a tab switch, not a slow frame
+  if (perfWarmup > 0) { perfWarmup -= rawDt; return; }
+  perfTime += rawDt; perfFrames++;
+  if (perfTime < 2) return;
+  const average = perfTime / perfFrames;
+  perfTime = perfFrames = 0;
+  if (average < SLOW_FRAME_S) return;
+  const idx = GFX.QUALITY_ORDER.indexOf(qualityLevel);
+  if (resolutionScale > 0.75) {
+    resolutionScale -= 0.15;
+    resize();
+  } else if (qualityChoice === "auto" && idx > 0) {
+    resolutionScale = 1;
+    applyQuality(GFX.QUALITY_ORDER[idx - 1]);
+    GFX.rememberAutoQuality(qualityLevel);
+  } else return;
+  perfWarmup = 1;
+}
+
+const QUALITY_CHOICES = ["auto", ...GFX.QUALITY_ORDER];
+function cycleQuality() {
+  qualityChoice = QUALITY_CHOICES[(QUALITY_CHOICES.indexOf(qualityChoice) + 1) % QUALITY_CHOICES.length];
+  GFX.setQualityChoice(qualityChoice);
+  resolutionScale = 1;
+  perfWarmup = 1.5;
+  applyQuality(qualityChoice === "auto" ? GFX.guessQuality(renderer) : qualityChoice);
+  gameHud.toast(`GRAPHICS: ${qualityChoice.toUpperCase()}`);
+}
+
+const gameHud = createHud({ half: ARENA_HALF, roadWidth: 5.5, buildings: buildingFootprints, blocks: [...crates, ...cars, centerPlatform], trees });
 
 // ---------- team indicator (small floating arrow over each bot's head) ----------
 function makeArrowTexture(color) {
@@ -807,6 +629,7 @@ function makeNameTag(team, name) {
   const color = team === TEAM_BLUE ? "#8fc4ff" : "#ff9d9d";
   const mat = new THREE.SpriteMaterial({ map: makeNameTagTexture(name, color), transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
+  sprite.userData.ownsTexture = true;
   sprite.scale.set(1.0, (1.0 * NAME_TAG_H) / NAME_TAG_W, 1);
   sprite.position.set(0, ARROW_HEIGHT - 0.32, 0);
   sprite.renderOrder = 10;
@@ -841,7 +664,7 @@ loadRiggedCharacterAsset()
 // ---------- world/game state ----------
 // `fighters` holds all 8 combatants; `player` points at whichever one is
 // human-controlled (fighters[0] by convention, set fresh in resetMatch).
-let fighters = [], player, bullets, particles, structures, buildCooldown;
+let fighters = [], player, bullets, structures, buildCooldown;
 let state = "idle"; // idle | playing | over
 let matchStats = { kills: 0, deaths: 0 };
 let pointerLocked = false;
@@ -909,12 +732,18 @@ const TEAM_SPAWNS = {
 
 function resetMatch() {
   bullets && bullets.forEach((b) => scene.remove(b.mesh));
-  structures && structures.forEach((s) => s.meshes.forEach((m) => scene.remove(m)));
-  particles && particles.forEach((p) => scene.remove(p.mesh));
-  fighters.forEach((f) => scene.remove(f.model.group));
+  structures && structures.forEach((s) => s.meshes.forEach((m) => { scene.remove(m); m.geometry.dispose(); }));
+  fighters.forEach((f) => {
+    scene.remove(f.model.group);
+    // per-fighter GPU objects; the geometry and body textures are shared
+    f.model.group.traverse((o) => {
+      if (o.isSkinnedMesh) o.skeleton.dispose();
+      if (o.userData.ownsTexture) { o.material.map.dispose(); o.material.dispose(); }
+    });
+  });
+  fx.clear();
 
   bullets = [];
-  particles = [];
   structures = [];
   buildCooldown = 0;
   fighters = [];
@@ -933,19 +762,22 @@ function resetMatch() {
         const isPlayer = team === TEAM_BLUE && i === 0;
         const model = instantiateRiggedCharacter(characterAsset);
         scene.add(model.group);
+        const name = isPlayer ? "YOU" : botNames[botNameIdx++];
         if (!isPlayer) {
           model.group.add(makeTeamArrow(team));
-          model.group.add(makeNameTag(team, botNames[botNameIdx++]));
+          model.group.add(makeNameTag(team, name));
         }
         const f = makeFighter({ x: spawn.x, z: spawn.z, facing: spawn.facing, team, isPlayer, model });
+        f.netName = name;
         fighters.push(f);
         if (isPlayer) player = f;
       });
     }
   }
 
-  yaw = Math.PI;
-  pitch = -0.18;
+  // start out looking at the enemy's end of the map, not off to one side
+  yaw = player && player.x > 0 ? -Math.PI / 2 : Math.PI / 2;
+  pitch = -0.12;
 }
 
 // The server's roster is the single source of truth for who is in the match:
@@ -1011,12 +843,9 @@ function placeStructure(f, type) {
 
   if (type === "wall") {
     const perpX = dirZ, perpZ = -dirX;
-    const wallTexInst = wallWoodTex.clone();
-    wallTexInst.needsUpdate = true;
-    wallTexInst.repeat.set(WALL_LEN / 1.1, WALL_H / 1.1);
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(WALL_LEN, WALL_H, WALL_THICK),
-      new THREE.MeshStandardMaterial({ map: wallTexInst, roughness: 0.85 })
+      woodMat
     );
     mesh.position.set(baseX, WALL_H / 2, baseZ);
     mesh.rotation.y = Math.atan2(perpX, perpZ);
@@ -1033,12 +862,9 @@ function placeStructure(f, type) {
       h: WALL_H, hp: STRUCT_HP, maxHp: STRUCT_HP, meshes: [mesh],
     });
   } else {
-    const rampTexInst = wallWoodTex.clone();
-    rampTexInst.needsUpdate = true;
-    rampTexInst.repeat.set(RAMP_WIDTH / 1.1, RAMP_LEN / 1.1);
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(RAMP_WIDTH, 0.4, RAMP_LEN * 1.02),
-      new THREE.MeshStandardMaterial({ map: rampTexInst, roughness: 0.85 })
+      woodMat
     );
     const slope = Math.atan2(RAMP_H, RAMP_LEN);
     mesh.position.set(baseX + dirX * RAMP_LEN / 2, RAMP_H / 2, baseZ + dirZ * RAMP_LEN / 2);
@@ -1066,7 +892,12 @@ function placeStructure(f, type) {
 }
 
 function destroyStructure(s) {
-  s.meshes.forEach((m) => scene.remove(m));
+  s.meshes.forEach((m) => {
+    const { width, height, depth } = m.geometry.parameters;
+    fx.fracture(m, width, height, depth);
+    scene.remove(m);
+    m.geometry.dispose();
+  });
   const i = structures.indexOf(s);
   if (i >= 0) structures.splice(i, 1);
 }
@@ -1109,24 +940,16 @@ function resolveBlockersXZ(f, nextX, nextZ) {
 }
 
 // ---------- combat ----------
-const bulletGeo = new THREE.SphereGeometry(0.09, 6, 6);
-const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe86a });
-
-const muzzleFlashTex = makeCanvasTexture(64, (c, s) => {
-  const g = c.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  g.addColorStop(0, "rgba(255,255,225,1)");
-  g.addColorStop(0.4, "rgba(255,220,140,0.9)");
-  g.addColorStop(1, "rgba(255,180,80,0)");
-  c.fillStyle = g;
-  c.fillRect(0, 0, s, s);
-});
-const muzzleFlashMat = new THREE.SpriteMaterial({ map: muzzleFlashTex, fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-function spawnMuzzleFlash(x, y, z) {
-  const sprite = new THREE.Sprite(muzzleFlashMat.clone());
-  sprite.scale.set(0.5, 0.5, 1);
-  sprite.position.set(x, y, z);
-  scene.add(sprite);
-  particles.push({ mesh: sprite, vx: 0, vy: 0, vz: 0, life: 0.05 });
+// a glowing streak along the flight path; brighter than 1.0 so it blooms
+const bulletGeo = new THREE.CylinderGeometry(0.022, 0.012, 0.85, 6).rotateX(Math.PI / 2);
+const bulletMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3.6, 1.2), fog: false });
+const _z = new THREE.Vector3(0, 0, 1), _dir = new THREE.Vector3();
+function makeTracer(x, y, z, dx, dy, dz) {
+  const mesh = new THREE.Mesh(bulletGeo, bulletMat);
+  mesh.position.set(x, y, z);
+  mesh.quaternion.setFromUnitVectors(_z, _dir.set(dx, dy, dz).normalize());
+  scene.add(mesh);
+  return mesh;
 }
 
 function shoot(f) {
@@ -1151,12 +974,10 @@ function shoot(f) {
     dirZ = Math.cos(yaw) * Math.cos(pitch);
   }
 
-  const mesh = new THREE.Mesh(bulletGeo, bulletMat);
   const bx = f.x + dirX * 0.6, by = f.y + PLAYER_EYE_H * 0.85 + dirY * 0.3, bz = f.z + dirZ * 0.6;
-  mesh.position.set(bx, by, bz);
-  scene.add(mesh);
+  const mesh = makeTracer(bx, by, bz, dirX, dirY, dirZ);
   bullets.push({ x: bx, y: by, z: bz, dirX, dirY, dirZ, dmg: f.isAI ? AI_BULLET_DAMAGE : BULLET_DAMAGE, owner: f, mesh, life: 2.2 });
-  spawnMuzzleFlash(bx, by, bz);
+  fx.muzzle(bx, by, bz);
   playShootSfx(f.isAI);
   // Let the other clients draw the muzzle flash. Only the bullet's *effect*
   // (a hit claim) is authoritative; this is purely so shots are visible.
@@ -1165,38 +986,10 @@ function shoot(f) {
   }
 }
 
-function spawnFootstepDust(x, z, groundY) {
-  for (let i = 0; i < 2; i++) {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.05, 0.05, 0.05),
-      new THREE.MeshBasicMaterial({ color: 0xcbb28a, transparent: true, opacity: 0.5 })
-    );
-    mesh.position.set(x + (Math.random() - 0.5) * 0.2, groundY + 0.03, z + (Math.random() - 0.5) * 0.2);
-    scene.add(mesh);
-    particles.push({
-      mesh,
-      vx: (Math.random() - 0.5) * 0.6, vy: Math.random() * 0.5 + 0.15, vz: (Math.random() - 0.5) * 0.6,
-      life: 0.3 + Math.random() * 0.15,
-    });
-  }
-}
-
-function spawnParticles(x, y, z, color, count) {
-  for (let i = 0; i < count; i++) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), new THREE.MeshBasicMaterial({ color }));
-    mesh.position.set(x, y, z);
-    scene.add(mesh);
-    particles.push({
-      mesh,
-      vx: (Math.random() - 0.5) * 4, vy: Math.random() * 3.5 + 1, vz: (Math.random() - 0.5) * 4,
-      life: 0.5 + Math.random() * 0.4,
-    });
-  }
-}
-
 // records who got credit for a kill/death this match -- used at match end to
 // write XP back to the local profile (see profile.js)
 function registerKill(killerFighter, victimFighter) {
+  gameHud.kill(killerFighter, victimFighter, player);
   if (killerFighter && killerFighter.isPlayer) matchStats.kills++;
   if (victimFighter && victimFighter.isPlayer) matchStats.deaths++;
 }
@@ -1403,6 +1196,7 @@ window.addEventListener("keydown", (e) => {
   // refill while you are hurt and standing, or a revive inside the window
   // after a death too fast to react to. It does nothing the rest of the time.
   if (k === "r") useExtraLife();
+  if (k === "o" && !e.repeat) cycleQuality();
   keys.add(k);
 });
 window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -1455,13 +1249,26 @@ window.addEventListener("mousemove", (e) => {
 });
 
 // ---------- fighter update ----------
+// How far up or down this character should be looking. Only ever used to bend
+// the drawn skeleton; shots are aimed by shoot() and never read it.
+function aimPitchOf(f, dt) {
+  let want = 0;
+  if (f.isPlayer) want = pitch;
+  else if (f.currentTarget && f.currentTarget.alive) {
+    const t = f.currentTarget;
+    want = Math.atan2(t.y - f.y, Math.hypot(t.x - f.x, t.z - f.z) || 1);
+  }
+  f.aimPitch = (f.aimPitch ?? 0) + (want - (f.aimPitch ?? 0)) * Math.min(1, dt * 14);
+  return f.aimPitch;
+}
+
 // Remote characters still need their model positioned, their clip played and
 // their death handled -- just none of the input/AI/physics that would move them.
 function updateRemoteFighter(f, dt) {
   if (!f.alive) {
     if (f.model.group.visible) {
       f.model.group.visible = false;
-      spawnParticles(f.x, f.y + 0.8, f.z, f.team === TEAM_BLUE ? 0x6fb3ff : 0xff6f6f, 14);
+      fx.burst(f.x, f.y + 0.6, f.z, f.team === TEAM_BLUE ? 0x3f8dff : 0xff4d4d);
     }
     return;
   }
@@ -1472,10 +1279,12 @@ function updateRemoteFighter(f, dt) {
   const oneShot = clipName === "HitReaction";
   f.model.play(clipName, { loop: !oneShot, clampWhenFinished: oneShot });
   f.model.group.scale.set(RIGGED_MODEL_SCALE, RIGGED_MODEL_SCALE, RIGGED_MODEL_SCALE);
+  f.model.beforeMix();
   f.model.mixer.update(dt);
 
   f.model.group.position.set(f.x, f.y, f.z);
   f.model.group.rotation.y = f.facing;
+  f.model.aim(f.facing, aimPitchOf(f, dt));
 
   const flashMix = f.hitFlash > 0 ? Math.max(0, Math.sin(f.hitFlash * 40)) : 0;
   f.model.bodyMat.color.copy(f.model.bodyBase).lerp(WHITE, flashMix);
@@ -1495,7 +1304,7 @@ function updateFighter(f, dt) {
     // entirely rather than leaving a corpse that keeps acting
     if (f.model.group.visible) {
       f.model.group.visible = false;
-      spawnParticles(f.x, f.y + 0.8, f.z, f.team === TEAM_BLUE ? 0x6fb3ff : 0xff6f6f, 14);
+      fx.burst(f.x, f.y + 0.6, f.z, f.team === TEAM_BLUE ? 0x3f8dff : 0xff4d4d);
     }
     return;
   }
@@ -1586,13 +1395,14 @@ function updateFighter(f, dt) {
   f._lastClipName = clip.name;
   f.model.play(clip.name, { loop: clip.loop, clampWhenFinished: !clip.loop });
   f.model.group.scale.set(RIGGED_MODEL_SCALE, RIGGED_MODEL_SCALE * (f.ducking ? 0.62 : 1), RIGGED_MODEL_SCALE);
+  f.model.beforeMix();
   f.model.mixer.update(dt);
 
   if (f.onGround && poseKey === "running") {
     f.footstepTimer = (f.footstepTimer || 0) + dt;
     if (f.footstepTimer > 0.28) {
       f.footstepTimer = 0;
-      spawnFootstepDust(f.x, f.z, f.y);
+      fx.footstep(f.x, f.y, f.z);
     }
   } else {
     f.footstepTimer = 0;
@@ -1600,6 +1410,7 @@ function updateFighter(f, dt) {
 
   f.model.group.position.set(f.x, f.y, f.z);
   f.model.group.rotation.y = f.facing;
+  f.model.aim(f.facing, aimPitchOf(f, dt));
 
   const flashMix = f.hitFlash > 0 ? Math.max(0, Math.sin(f.hitFlash * 40)) : 0;
   f.model.bodyMat.color.copy(f.model.bodyBase).lerp(WHITE, flashMix);
@@ -1720,7 +1531,7 @@ function update(dt) {
         }
       }
       if (hitColor) {
-        spawnParticles(b.x, b.y, b.z, hitColor, 5);
+        fx.impact(b.x, b.y, b.z, hitColor, 5);
         b.dead = true;
         break;
       }
@@ -1746,7 +1557,8 @@ function update(dt) {
       if (Math.hypot(dx, dz) < 0.55 && Math.abs(dy) < SPRITE_H * 0.55) {
         // Feedback (spark, sound, bullet consumed) is immediate either way --
         // waiting a round trip to show a hit would feel broken.
-        spawnParticles(b.x, b.y, b.z, 0xff5f6d, 10);
+        fx.impact(b.x, b.y, b.z, 0xff5f6d, 7);
+        if (b.owner === player) gameHud.hitMarker();
         scene.remove(b.mesh);
         b.life = -1;
         playHitSfx();
@@ -1770,21 +1582,6 @@ function update(dt) {
   }
   bullets = bullets.filter((b) => b.life > 0);
 
-  for (const p of particles) {
-    p.vy += GRAVITY * dt * 0.5;
-    p.mesh.position.x += p.vx * dt;
-    p.mesh.position.y += p.vy * dt;
-    p.mesh.position.z += p.vz * dt;
-    p.life -= dt;
-  }
-  particles = particles.filter((p) => {
-    if (p.life <= 0) {
-      scene.remove(p.mesh);
-      return false;
-    }
-    return true;
-  });
-
   checkMatchEnd();
 
   structCountEl.textContent = `${structures.length}/${MAX_STRUCTURES}`;
@@ -1800,6 +1597,12 @@ function update(dt) {
   hpFillRival.style.width = (enemyHpSum / (TEAM_SIZE * MAX_HP)) * 100 + "%";
   blueAliveCountEl.textContent = blueAlive;
   redAliveCountEl.textContent = redAlive;
+
+  for (const f of fighters) {
+    if (f.firingTimer > 0) f.radarTimer = 1.6;
+    else if (f.radarTimer > 0) f.radarTimer -= dt;
+  }
+  gameHud.update({ fighters, player, yaw, spectating: spectatorMode ? spectatorPos : null });
 }
 
 // ---------- camera ----------
@@ -1857,7 +1660,7 @@ function updateCamera(dt) {
     camera.lookAt(eyeX, eyeY, eyeZ);
   }
 
-  if (debugReadout) {
+  if (DEBUG_READOUT) {
     const actualDist = Math.hypot(camera.position.x - eyeX, camera.position.y - eyeY, camera.position.z - eyeZ);
     // Hips is the rig's root bone: whatever the animation clips do to it
     // happens *on top of* player.x/y/z. Leftover horizontal root motion here
@@ -1901,16 +1704,34 @@ const clock = new THREE.Clock();
 // rAF resumes.
 const STALL_TICK_MS = 50; // 20Hz -- enough to stay in sync, cheap when unseen
 let lastStepAt = performance.now();
+let sceneTime = 0;
+const reflectionSkips = [grass.mesh, ground, fx.debris, fx.puffs.mesh, fx.sparks.mesh, fx.pollen];
 
 function step(render) {
   lastStepAt = performance.now();
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
+  sceneTime += dt;
   updateAtmosphere(dt);
   if (state === "playing") {
     update(dt);
   }
   if (player) updateCamera(dt);
-  if (render) renderer.render(scene, camera);
+  if (!render) return;
+  camera.updateMatrixWorld();
+  updateSun();
+  grass.update(sceneTime, camera);
+  pines.update(sceneTime);
+  forest.update(sceneTime);
+  fires.update(sceneTime, dt, fx);
+  fx.update(dt, sceneTime, camera);
+  road.renderReflection(renderer, scene, camera, reflectionSkips);
+  if (GFX.QUALITY[qualityLevel].post) post.render(scene, camera, rawDt);
+  else {
+    renderer.setRenderTarget(null);
+    renderer.render(scene, camera);
+  }
+  if (state === "playing") watchFrameRate(rawDt);
 }
 
 function loop() {
@@ -1956,6 +1777,7 @@ function showOverlay(title, subtitle, buttonText, showDashboardBtn) {
   revivePrompt.classList.add("hidden");
   extraLifeBtn.classList.add("hidden");
   debugReadout.classList.add("hidden");
+  gameHud.hide();
   lockHint && lockHint.classList.add("hidden");
   crosshair.style.display = "none";
   document.getElementById("startBtn").addEventListener("click", startGame);
@@ -2021,6 +1843,10 @@ function applyNetDeath(msg) {
   f.hp = 0;
   // Local match stats still drive the end-of-match overlay text; the
   // authoritative tally comes back in the `over` message.
+  // The server credits a bot's kill to whoever hosts that bot, so naming a
+  // killer here could name the wrong person. Only our own kills are certain.
+  const mine = !!msg.by && !!mp.myEntityId && msg.by === clientIdOf(mp.myEntityId) && f.team !== player.team;
+  gameHud.kill(mine ? player : null, f, player);
   if (f === player) matchStats.deaths++;
   else if (msg.by && mp.myEntityId && msg.by === clientIdOf(mp.myEntityId)) matchStats.kills++;
 }
@@ -2131,7 +1957,7 @@ function applyNetRevived(msg) {
 }
 
 function applyNetShot(msg) {
-  if (Number.isFinite(msg.x)) spawnMuzzleFlash(msg.x, msg.y, msg.z);
+  if (Number.isFinite(msg.x)) fx.muzzle(msg.x, msg.y, msg.z);
   playShootSfx(true);
 
   // Spawn the actual round, not just the flash. Showing only a muzzle flash
@@ -2139,10 +1965,9 @@ function applyNetShot(msg) {
   // invisible, so there was no way to tell where you were being shot from.
   const shooter = MP.fighterFor(msg.from);
   if (!shooter || !Number.isFinite(msg.dx)) return;
+  shooter.radarTimer = 1.6;
 
-  const mesh = new THREE.Mesh(bulletGeo, bulletMat);
-  mesh.position.set(msg.x, msg.y, msg.z);
-  scene.add(mesh);
+  const mesh = makeTracer(msg.x, msg.y, msg.z, msg.dx, msg.dy, msg.dz);
   bullets.push({
     x: msg.x, y: msg.y, z: msg.z,
     dirX: msg.dx, dirY: msg.dy, dirZ: msg.dz,
@@ -2240,7 +2065,8 @@ async function startGame() {
   squadStatus.classList.remove("hidden");
   buildHint.classList.remove("hidden");
   spectatorNote.classList.add("hidden");
-  debugReadout.classList.remove("hidden");
+  debugReadout.classList.toggle("hidden", !DEBUG_READOUT);
+  gameHud.show();
   crosshair.style.display = "block";
   initAudio();
   // May well be refused (no live user gesture after the awaits above); the
@@ -2251,5 +2077,14 @@ async function startGame() {
 
 startBtn.addEventListener("click", startGame);
 
+// ?debug only: lets the console pose the camera, step frames and time them
+if (DEBUG_READOUT) {
+  window.__arena = {
+    renderer, scene, camera, post, grass, road, pines, forest, fires, fx, sun, applyQuality, step, destroyStructure, placeStructure,
+    get player() { return player; }, get fighters() { return fighters; }, get structures() { return structures; },
+    get quality() { return { choice: qualityChoice, level: qualityLevel, resolutionScale }; },
+    look(y, p) { yaw = y; pitch = p; },
+  };
+}
 
 requestAnimationFrame(loop);

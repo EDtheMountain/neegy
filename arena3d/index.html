@@ -7,7 +7,7 @@
 <link rel="icon" href="/assets/web/favicon-32.png" sizes="32x32" />
 <link rel="icon" href="/assets/web/favicon-16.png" sizes="16x16" />
 <link rel="apple-touch-icon" href="/assets/web/favicon-180.png" />
-<link rel="stylesheet" href="/arena3d/style.css?v=38" />
+<link rel="stylesheet" href="/arena3d/style.css?v=40" />
 <script type="importmap">
 {
   "imports": {
@@ -49,6 +49,13 @@
     <span class="squad-red">RED <span id="redAliveCount">4</span>/<span id="redTeamSize">4</span></span>
   </div>
 
+  <div id="lowHealth" class="low-health"></div>
+  <div id="hitMarker" class="hit-marker"></div>
+  <div id="killFeed" class="kill-feed" aria-live="polite"></div>
+  <div id="objective" class="objective hidden"></div>
+  <canvas id="minimap" class="minimap hidden" width="320" height="320"></canvas>
+  <div id="toast" class="toast hidden" role="status"></div>
+
   <div id="buildHint" class="build-hint hidden">Q: WALL &nbsp; E: RAMP &nbsp; <span id="structCount">0/8</span> up</div>
 
   <div id="lockHint" class="lock-hint hidden">🖱 CLICK TO LOOK AROUND</div>
@@ -78,12 +85,14 @@
       <div><b>Click / F</b> — shoot (hold)</div>
       <div><b>Q</b> — build wall</div>
       <div><b>E</b> — build ramp</div>
+      <div><b>R</b> — extra life</div>
+      <div><b>O</b> — graphics quality</div>
     </div>
     <p class="hint">Click DROP IN to lock your mouse for looking around. Press Esc any time to free it.</p>
     <button id="startBtn">DROP IN</button>
-    <p class="footnote">V3 preview &mdash; 3D build, not linked from the live site yet. Character is a flat billboard sprite, not a 3D model.</p>
+    <p class="footnote">V3 preview &mdash; 3D build, not linked from the live site yet.</p>
   </div>
 
-  <script type="module" src="/arena3d/arena3d.js?v=38"></script>
+  <script type="module" src="/arena3d/arena3d.js?v=40"></script>
 </body>
 </html>

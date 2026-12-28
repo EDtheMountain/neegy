@@ -88,6 +88,15 @@ start pose and clamping there. In practice they're crossfaded out immediately so
 but if a one-shot animation ever looks like it rewinds at the end, this is why — the fix would be
 to only apply it to clips that actually loop.
 
+## Graphics overhaul (2026-12-28, uncommitted when written)
+
+- `gfx.js`: quality tiers, procedural PBR surfaces, sky/fog, post-processing (AO, sun shafts, motion blur, bloom, colour grade).
+- `world.js`: grass, trees, mountains, cars, wet road, fire. `fx.js`: debris, smoke, sparks, muzzle lights. `hud.js`: minimap, kill feed, hit marker, objective.
+- Quality is picked from the GPU name and drops itself if frames run slow. **O** cycles it in a match; `?gfx=low|medium|high` forces it. AO, motion blur and road reflections are high only.
+- `?debug` shows the readout and exposes `window.__arena` for testing.
+- Collision boxes, spawns and network messages were not changed. Keep the two burning cars symmetric, or one team gets better cover.
+- Current cache marker is `v=40` (older numbers below are stale).
+
 ## READ THIS FIRST — current state (most recent session)
 
 **LAUNCHED.** `index.html` is now the new homepage (the V1 arcade moved to

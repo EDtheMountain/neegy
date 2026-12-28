@@ -533,6 +533,8 @@ export function loadRiggedCharacterAsset() {
   return riggedCharacterAssetPromise;
 }
 
+const aimAxis = new THREE.Vector3(), aimTurn = new THREE.Quaternion(), aimParent = new THREE.Quaternion();
+
 export function instantiateRiggedCharacter(asset) {
   const group = SkeletonUtils.clone(asset.scene);
 
@@ -570,8 +572,36 @@ export function instantiateRiggedCharacter(asset) {
     return action;
   }
 
+  // Bend the upper body toward where the character is aiming. Runs after the
+  // mixer, spread over the spine so no single joint kinks. The mixer only
+  // writes a bone when its animated value changes, so the bend has to be taken
+  // back off before the next mix or it would pile up on held poses.
+  const spine = [];
+  group.traverse((o) => { if (o.isBone && /spine/i.test(o.name)) spine.push({ bone: o, rest: new THREE.Quaternion() }); });
+  let bent = false;
+  function beforeMix() {
+    if (!bent) return;
+    for (const s of spine) s.bone.quaternion.copy(s.rest);
+    bent = false;
+  }
+  function aim(facing, pitch) {
+    if (Math.abs(pitch) < 0.01 || !spine.length) return;
+    beforeMix();
+    aimAxis.set(-Math.cos(facing), 0, Math.sin(facing));
+    aimTurn.setFromAxisAngle(aimAxis, (pitch * 0.85) / spine.length);
+    group.updateWorldMatrix(true, true);
+    for (const s of spine) {
+      s.rest.copy(s.bone.quaternion);
+      // world-space turn expressed in the parent's space
+      s.bone.parent.getWorldQuaternion(aimParent);
+      s.bone.quaternion.premultiply(aimParent).premultiply(aimTurn).premultiply(aimParent.invert());
+      s.bone.updateWorldMatrix(false, false);
+    }
+    bent = true;
+  }
+
   return {
-    group, mixer, actions, play,
+    group, mixer, actions, play, beforeMix, aim,
     rigged: true,
     bodyMat, bodyBase: bodyMat.color.clone(),
   };
