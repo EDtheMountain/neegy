@@ -19,6 +19,10 @@ export function createHud(map) {
   const rect = (r, grow = 0) => w.fillRect(at(r.x1 - grow), at(r.z1 - grow), (r.x2 - r.x1 + grow * 2) * SCALE, (r.z2 - r.z1 + grow * 2) * SCALE);
   w.fillStyle = "#4b5433";
   rect({ x1: -map.half, x2: map.half, z1: -map.half, z2: map.half });
+  w.fillStyle = "#3f7f92";
+  w.beginPath();
+  w.ellipse(at(map.lake.x), at(map.lake.z), map.lake.rx * SCALE, map.lake.rz * SCALE, 0, 0, Math.PI * 2);
+  w.fill();
   w.fillStyle = "#6d6a66";
   rect({ x1: -map.roadWidth / 2, x2: map.roadWidth / 2, z1: -map.half, z2: map.half });
   w.fillStyle = "#2c3a20";

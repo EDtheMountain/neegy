@@ -1,14 +1,14 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=40";
-import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=40";
-import { submitMatchResult } from "/arena3d/account.js?v=40";
-import * as MP from "/arena3d/mp.js?v=40";
-import { mp } from "/arena3d/mp.js?v=40";
-import * as GFX from "/arena3d/gfx.js?v=40";
-import * as WORLD from "/arena3d/world.js?v=40";
-import { Effects } from "/arena3d/fx.js?v=40";
-import { createHud } from "/arena3d/hud.js?v=40";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=41";
+import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=41";
+import { submitMatchResult } from "/arena3d/account.js?v=41";
+import * as MP from "/arena3d/mp.js?v=41";
+import { mp } from "/arena3d/mp.js?v=41";
+import * as GFX from "/arena3d/gfx.js?v=41";
+import * as WORLD from "/arena3d/world.js?v=41";
+import { Effects } from "/arena3d/fx.js?v=41";
+import { createHud } from "/arena3d/hud.js?v=41";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
@@ -470,6 +470,8 @@ const buildingFootprints = [[-28, -20, 4.4, 8.5], [28, 20, 4.8, 9.5], [-26, 24, 
   .map(([x, z, w, d]) => ({ x1: x - w / 2 - 0.3, x2: x + w / 2 + 0.3, z1: z - d / 2 - 0.3, z2: z + d / 2 + 0.3 }));
 const grass = WORLD.createGrass(scene, noiseTex, GFX.QUALITY.high.grass, [...buildingFootprints, { x1: -2.3, x2: 2.3, z1: -2.3, z2: 2.3 }, ...crates]);
 const fx = new Effects(scene);
+const lake = WORLD.createLake(scene, noiseTex, woodMat);
+lake.capture(renderer, [grass.mesh]);
 
 // ---------- graphics quality ----------
 const post = new GFX.PostFX(renderer);
@@ -540,7 +542,7 @@ function cycleQuality() {
   gameHud.toast(`GRAPHICS: ${qualityChoice.toUpperCase()}`);
 }
 
-const gameHud = createHud({ half: ARENA_HALF, roadWidth: 5.5, buildings: buildingFootprints, blocks: [...crates, ...cars, centerPlatform], trees });
+const gameHud = createHud({ half: ARENA_HALF, lake: WORLD.LAKE, roadWidth: 5.5, buildings: buildingFootprints, blocks: [...crates, ...cars, centerPlatform], trees });
 
 // ---------- team indicator (small floating arrow over each bot's head) ----------
 function makeArrowTexture(color) {
@@ -1724,6 +1726,7 @@ function step(render) {
   pines.update(sceneTime);
   forest.update(sceneTime);
   fires.update(sceneTime, dt, fx);
+  lake.update(sceneTime);
   fx.update(dt, sceneTime, camera);
   road.renderReflection(renderer, scene, camera, reflectionSkips);
   if (GFX.QUALITY[qualityLevel].post) post.render(scene, camera, rawDt);
@@ -2080,7 +2083,7 @@ startBtn.addEventListener("click", startGame);
 // ?debug only: lets the console pose the camera, step frames and time them
 if (DEBUG_READOUT) {
   window.__arena = {
-    renderer, scene, camera, post, grass, road, pines, forest, fires, fx, sun, applyQuality, step, destroyStructure, placeStructure,
+    renderer, scene, camera, post, grass, road, lake, pines, forest, fires, fx, sun, applyQuality, step, destroyStructure, placeStructure,
     get player() { return player; }, get fighters() { return fighters; }, get structures() { return structures; },
     get quality() { return { choice: qualityChoice, level: qualityLevel, resolutionScale }; },
     look(y, p) { yaw = y; pitch = p; },

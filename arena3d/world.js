@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { SUN_DIR, fbm, mulberry } from "/arena3d/gfx.js?v=40";
+import { SUN_DIR, fbm, mulberry } from "/arena3d/gfx.js?v=41";
 
 const sunGlsl = `vec3(${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)})`;
 
@@ -82,6 +82,7 @@ export function createGrass(scene, noiseTex, maxCount, noGrowRects) {
         vec4 gn = texture2D( uNoise, gp * 0.021 );
         float grow = smoothstep( ${HALF.toFixed(1)}, ${(HALF * 0.72).toFixed(1)}, length( rel ) );
         grow *= smoothstep( 0.05, 0.3, gn.r ) * smoothstep( 2.9, 3.4, abs( gp.x ) );
+        grow *= smoothstep( 1.02, 1.07, ${lakeGlsl("gp")} );
         for ( int i = 0; i < ${noGrowRects.length}; i ++ ) {
           vec4 r = uRects[ i ];
           if ( gp.x > r.x && gp.x < r.y && gp.y > r.z && gp.y < r.w ) grow = 0.0;
@@ -188,6 +189,7 @@ export function forestSpots(arenaHalf, count) {
     const d = Math.max(Math.abs(x), Math.abs(z));
     if (d < arenaHalf + 4 || Math.abs(x) < 5) continue;
     if (rand() > 1.15 - (d - arenaHalf) / 40) continue;
+    if (nearLake(x, z, 1.12)) { count--; continue; } // the rest of the forest stays where it was
     out.push([x, z, 1.2 + rand() * 1.3]);
   }
   return out;
@@ -369,6 +371,90 @@ export function createRoad(scene, material, noiseTex, width, length) {
       road.visible = true;
       hide.forEach((o, i) => (o.visible = shown[i]));
     },
+  };
+}
+
+// ---------- lake ----------
+// Scenery only: it starts just past the line players are clamped to, and is
+// centred between the two spawns so neither team gets a better backdrop.
+export const LAKE = { x: 0, z: -77, rx: 40, rz: 21 };
+// 1.0 is the waterline; the same wobble is used by the water and the grass
+const lakeGlsl = (p) => `( length( ( ${p} - vec2( ${LAKE.x.toFixed(1)}, ${LAKE.z.toFixed(1)} ) ) / vec2( ${LAKE.rx.toFixed(1)}, ${LAKE.rz.toFixed(1)} ) ) + ( texture2D( uNoise, ${p} * 0.013 ).r - 0.5 ) * 0.16 )`;
+export const nearLake = (x, z, margin) => Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < margin;
+
+export function createLake(scene, noiseTex, woodMat) {
+  const uniforms = { uNoise: { value: noiseTex }, uTime: { value: 0 }, uAround: { value: null } };
+  const mat = new THREE.MeshStandardMaterial({ color: 0x0b2226, roughness: 0.16, metalness: 0, envMapIntensity: 0, transparent: true });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, uniforms);
+    s.vertexShader = s.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vLake;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLake = ( modelMatrix * vec4( position, 1.0 ) ).xyz;");
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>
+        uniform sampler2D uNoise; uniform float uTime; uniform samplerCube uAround; varying vec3 vLake;
+        float swell( vec2 p ) {
+          return texture2D( uNoise, p * 0.11 + uTime * vec2( 0.006, 0.011 ) ).b + texture2D( uNoise, p * vec2( 0.31, 0.23 ) - uTime * vec2( 0.016, 0.009 ) ).b * 0.45;
+        }`)
+      .replace("#include <map_fragment>", `
+        float shore = ${lakeGlsl("vLake.xz")};
+        if ( shore > 1.09 ) discard;
+        float water = smoothstep( 1.004, 0.996, shore );
+        float lap = 0.982 + 0.008 * sin( uTime * 0.7 + vLake.x * 0.25 );
+        float foam = smoothstep( 0.012, 0.0, abs( shore - lap ) ) * smoothstep( 0.4, 0.62, texture2D( uNoise, vLake.xz * 0.35 ).b ) * water;
+        vec3 bed = mix( vec3( 0.05, 0.11, 0.1 ), diffuseColor.rgb, smoothstep( 1.0, 0.86, shore ) );
+        vec3 sand = mix( vec3( 0.1, 0.075, 0.045 ), vec3( 0.26, 0.19, 0.11 ), smoothstep( 1.0, 1.06, shore ) );
+        diffuseColor.rgb = mix( sand, bed + foam * 0.45, water );
+        diffuseColor.a = smoothstep( 1.09, 1.035, shore );`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix( 0.85, roughness, water );")
+      .replace("#include <normal_fragment_maps>", `
+        vec3 toEye = cameraPosition - vLake;
+        float calm = 1.0 / ( 1.0 + length( toEye ) * 0.03 );
+        float s0 = swell( vLake.xz );
+        vec3 rippled = normalize( vec3( ( s0 - swell( vLake.xz + vec2( 0.12, 0.0 ) ) ) * 0.9 * calm, 1.0, ( s0 - swell( vLake.xz + vec2( 0.0, 0.12 ) ) ) * 0.9 * calm ) );
+        vec3 lakeUp = normalize( mix( vec3( 0.0, 1.0, 0.0 ), rippled, water ) );
+        normal = normalize( ( viewMatrix * vec4( lakeUp, 0.0 ) ).xyz );`)
+      .replace("#include <opaque_fragment>", `
+        {
+          vec3 ray = reflect( - normalize( toEye ), lakeUp );
+          ray.y = abs( ray.y ) + 0.01;
+          // the surroundings were captured from the middle of the lake: aim at
+          // where this ray meets them, not just along its direction
+          vec3 from = vLake - vec3( ${LAKE.x.toFixed(1)}, 0.0, ${LAKE.z.toFixed(1)} );
+          float along = dot( from, ray ), reach = - along + sqrt( max( along * along - dot( from, from ) + 3600.0, 0.0 ) );
+          vec3 around = textureCube( uAround, from + ray * reach ).rgb;
+          float fres = 0.04 + 0.96 * pow( 1.0 - saturate( dot( lakeUp, normalize( toEye ) ) ), 4.0 );
+          outgoingLight = mix( outgoingLight, min( around, vec3( 4.0 ) ), fres * water * ( 1.0 - foam * 0.6 ) );
+        }
+        #include <opaque_fragment>`);
+  };
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(LAKE.rx * 2.5, LAKE.rz * 2.5), mat);
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(LAKE.x, 0.06, LAKE.z);
+  scene.add(water);
+
+  const wood = [];
+  for (let i = 0; i < 26; i++) wood.push(new THREE.BoxGeometry(2.3, 0.07, 0.33).translate(Math.sin(i * 7) * 0.04, 0.52, -54.6 - i * 0.38));
+  for (let i = 0; i < 5; i++) for (const x of [-1.05, 1.05]) wood.push(new THREE.BoxGeometry(0.16, 1.25, 0.16).translate(x, 0.4, -54.8 - i * 2.3));
+  for (const x of [-0.95, 0.95]) wood.push(new THREE.BoxGeometry(0.12, 0.14, 9.7).translate(x, 0.42, -59.3));
+  const pier = new THREE.Mesh(mergeGeometries(wood), woodMat);
+  pier.castShadow = pier.receiveShadow = true;
+  scene.add(pier);
+
+  return {
+    mesh: water,
+    // One capture at load, not a live mirror: nothing big enough to miss moves.
+    capture(renderer, hide) {
+      const target = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+      const eye = new THREE.CubeCamera(0.5, 400, target);
+      eye.position.set(LAKE.x, 0.4, LAKE.z);
+      const all = [water, pier, ...hide], shown = all.map((o) => o.visible);
+      all.forEach((o) => (o.visible = false));
+      eye.update(renderer, scene);
+      all.forEach((o, i) => (o.visible = shown[i]));
+      uniforms.uAround.value = target.texture;
+    },
+    update(time) { uniforms.uTime.value = time; },
   };
 }
 
