@@ -106,7 +106,7 @@
     var watching = false; // true while someone is watching with sound
 
     if (innerWidth * (window.devicePixelRatio || 1) > 1400 && !net.saveData) {
-      video.src = "/assets/web/trailer/neegy-trailer-1080.mp4?v=1";
+      video.src = "/assets/web/trailer/neegy-trailer-1080.mp4?v=2";
     }
 
     function ambient() {
