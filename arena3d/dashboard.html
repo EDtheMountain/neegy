@@ -7,8 +7,8 @@
 <link rel="icon" href="/assets/web/favicon-32.png" sizes="32x32" />
 <link rel="icon" href="/assets/web/favicon-16.png" sizes="16x16" />
 <link rel="apple-touch-icon" href="/assets/web/favicon-180.png" />
-<link rel="stylesheet" href="/arena3d/style.css?v=44" />
-<link rel="stylesheet" href="/arena3d/dashboard.css?v=44" />
+<link rel="stylesheet" href="/arena3d/style.css?v=45" />
+<link rel="stylesheet" href="/arena3d/dashboard.css?v=45" />
 </head>
 <body class="dash-body">
 
@@ -42,6 +42,12 @@
 
     <div class="dash-columns">
       <main class="dash-main">
+        <!-- Cards are built by dashboard.js from characters.mjs. -->
+        <section class="dash-panel">
+          <h2 id="characterHeading">CHOOSE YOUR FIGHTER</h2>
+          <div class="dash-characters" id="characterPicker" role="radiogroup" aria-labelledby="characterHeading"></div>
+        </section>
+
         <section class="dash-panel">
           <div class="dash-panel-head">
             <h2>PUBLIC SERVERS</h2>
@@ -233,7 +239,7 @@
     </div>
   </div>
 
-  <script type="module" src="/arena3d/dashboard.js?v=44"></script>
+  <script type="module" src="/arena3d/dashboard.js?v=45"></script>
   <script src="/beta.js?v=1"></script>
 </body>
 </html>

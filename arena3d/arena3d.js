@@ -1,15 +1,17 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=44";
-import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=44";
-import { submitMatchResult } from "/arena3d/account.js?v=44";
-import * as MP from "/arena3d/mp.js?v=44";
-import { mp } from "/arena3d/mp.js?v=44";
-import * as GFX from "/arena3d/gfx.js?v=44";
-import * as WORLD from "/arena3d/world.js?v=44";
-import { Effects } from "/arena3d/fx.js?v=44";
-import { createHud } from "/arena3d/hud.js?v=44";
-import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=44";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=45";
+import { loadHazmatAsset } from "/arena3d/hazmat.js?v=45";
+import { loadProfile, loadCharacter, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=45";
+import { submitMatchResult, getAccount } from "/arena3d/account.js?v=45";
+import { playableCharacter } from "/arena3d/characters.mjs?v=45";
+import * as MP from "/arena3d/mp.js?v=45";
+import { mp } from "/arena3d/mp.js?v=45";
+import * as GFX from "/arena3d/gfx.js?v=45";
+import * as WORLD from "/arena3d/world.js?v=45";
+import { Effects } from "/arena3d/fx.js?v=45";
+import { createHud } from "/arena3d/hud.js?v=45";
+import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=45";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
@@ -50,6 +52,11 @@ const SPRITE_H = 2.05;
 
 const SHOOT_COOLDOWN = 0.2;
 const AI_SHOOT_COOLDOWN = 0.55;
+// Between the bullets of one click, for guns that fire more than one. Half of
+// SHOOT_COOLDOWN, so holding the trigger is an even stream. Never under 0.04:
+// the server drops hits that arrive closer together than that (applyHit).
+const FOLLOW_UP_DELAY = 0.1;
+const NEEGY_STATS = { damage: 1, shots: 1 };
 const BULLET_SPEED = 26;
 const BULLET_DAMAGE = 8;
 const AI_BULLET_DAMAGE = 6;
@@ -656,6 +663,26 @@ function makeNameTag(team, name) {
 // character.js for why a plain scene clone doesn't work for skinned meshes.
 let assetsReady = false;
 let characterAsset = null;
+// Characters other than Neegy, by id. Loaded only when a match has one in it.
+const otherAssets = new Map();
+// Unfinished guns can be looked at with ?gun=SMG, on this computer only.
+const PREVIEW_GUN = ["localhost", "127.0.0.1"].includes(location.hostname)
+  ? new URLSearchParams(location.search).get("gun") : null;
+
+async function loadCharacters(ids) {
+  if (!ids.includes("hazmat") || otherAssets.has("hazmat")) return;
+  try {
+    otherAssets.set("hazmat", await loadHazmatAsset(PREVIEW_GUN));
+  } catch (err) {
+    // a match as Neegy beats no match
+    console.error("Failed to load Hazmat:", err);
+  }
+}
+
+// Who we play as offline. A paid character needs the account that bought it.
+let offlineCharacter;
+const assetOf = (character) => otherAssets.get(character) || characterAsset;
+
 startBtn.disabled = true;
 startBtn.textContent = "LOADING…";
 
@@ -713,6 +740,9 @@ function makeFighter(opts) {
     hitReactionTimer: 0,
     firingTimer: 0,
     burstShotsLeft: 0,
+    stats: opts.stats || NEEGY_STATS,
+    followUps: 0, // bullets of the last click still to come
+    followUpTimer: 0,
     _animFwd: 0,
     _animRight: 0,
   };
@@ -774,14 +804,15 @@ function resetMatch() {
     for (const team of [TEAM_BLUE, TEAM_RED]) {
       TEAM_SPAWNS[team].forEach((spawn, i) => {
         const isPlayer = team === TEAM_BLUE && i === 0;
-        const model = instantiateRiggedCharacter(characterAsset);
+        const asset = isPlayer ? assetOf(offlineCharacter) : characterAsset;
+        const model = instantiateRiggedCharacter(asset);
         scene.add(model.group);
         const name = isPlayer ? "YOU" : botNames[botNameIdx++];
         if (!isPlayer) {
           model.group.add(makeTeamArrow(team));
           model.group.add(makeNameTag(team, name));
         }
-        const f = makeFighter({ x: spawn.x, z: spawn.z, facing: spawn.facing, team, isPlayer, model });
+        const f = makeFighter({ x: spawn.x, z: spawn.z, facing: spawn.facing, team, isPlayer, model, stats: asset.stats });
         f.netName = name;
         fighters.push(f);
         if (isPlayer) player = f;
@@ -810,7 +841,8 @@ function buildMultiplayerFighters(botNames) {
     const isMine = mp.owned.has(ent.id);
     const isPlayer = ent.id === mp.myEntityId;
 
-    const model = instantiateRiggedCharacter(characterAsset);
+    const asset = assetOf(ent.character);
+    const model = instantiateRiggedCharacter(asset);
     scene.add(model.group);
 
     const label = ent.name || (ent.isBot ? botNames[botNameIdx++] : "player");
@@ -819,7 +851,7 @@ function buildMultiplayerFighters(botNames) {
       model.group.add(makeNameTag(team, label));
     }
 
-    const f = makeFighter({ x: spawn.x, z: spawn.z, facing: spawn.facing, team, isPlayer, model });
+    const f = makeFighter({ x: spawn.x, z: spawn.z, facing: spawn.facing, team, isPlayer, model, stats: asset.stats });
     f.hp = ent.hp;
     f.alive = ent.alive;
     f.netName = label;
@@ -981,6 +1013,20 @@ function makeTracer(x, y, z, dx, dy, dz) {
   return mesh;
 }
 
+// A bullet's real path starts at the chest, so that a gun poking through a wall
+// cannot shoot past it. It is drawn from the tip of the gun instead, easing onto
+// the real path over the first few units. Called once the shooter is posed.
+const TRACER_JOIN = 8;
+const _tip = new THREE.Vector3();
+function leaveGun(b) {
+  b.owner.model.muzzle(_tip);
+  fx.muzzle(_tip.x, _tip.y, _tip.z);
+  b.offset = { x: _tip.x - b.x, y: _tip.y - b.y, z: _tip.z - b.z };
+  b.flown = 0;
+  _dir.set(b.dirX, b.dirY, b.dirZ).multiplyScalar(TRACER_JOIN).sub(b.offset).normalize();
+  b.mesh.quaternion.setFromUnitVectors(_z, _dir);
+}
+
 // Would a bullet at this point be stopped? The same solids the bullet loop in
 // update() tests: cars and ramps are deliberately not among them.
 function stopsBullet(x, y, z) {
@@ -1027,6 +1073,21 @@ function gunBlocked(f) {
 function shoot(f) {
   if (f.cooldown > 0) return;
   f.cooldown = f.isAI ? AI_SHOOT_COOLDOWN : SHOOT_COOLDOWN;
+  f.followUps = f.stats.shots - 1;
+  f.followUpTimer = FOLLOW_UP_DELAY;
+  fireBullet(f);
+}
+
+function fireFollowUps(f, dt) {
+  if (!f.followUps) return;
+  f.followUpTimer -= dt;
+  if (f.followUpTimer > 0) return;
+  f.followUps--;
+  f.followUpTimer += FOLLOW_UP_DELAY;
+  fireBullet(f);
+}
+
+function fireBullet(f) {
   f.firingTimer = 0.25;
 
   let dirX, dirY, dirZ;
@@ -1045,8 +1106,7 @@ function shoot(f) {
 
   const bx = f.x + dirX * 0.6, by = f.y + PLAYER_EYE_H * 0.85 + dirY * 0.3, bz = f.z + dirZ * 0.6;
   const mesh = makeTracer(bx, by, bz, dirX, dirY, dirZ);
-  bullets.push({ x: bx, y: by, z: bz, dirX, dirY, dirZ, dmg: f.isAI ? AI_BULLET_DAMAGE : BULLET_DAMAGE, owner: f, mesh, life: 2.2 });
-  fx.muzzle(bx, by, bz);
+  bullets.push({ x: bx, y: by, z: bz, dirX, dirY, dirZ, dmg: (f.isAI ? AI_BULLET_DAMAGE : BULLET_DAMAGE) * f.stats.damage, owner: f, mesh, life: 2.2 });
   playShootSfx(f.isAI);
   // Let the other clients draw the muzzle flash. Only the bullet's *effect*
   // (a hit claim) is authoritative; this is purely so shots are visible.
@@ -1476,6 +1536,7 @@ function updateFighter(f, dt) {
   if (!f.alive) {
     // vanish once, right when they die -- stop moving/shooting/animating
     // entirely rather than leaving a corpse that keeps acting
+    f.followUps = 0;
     if (f.model.group.visible) {
       f.model.group.visible = false;
       fx.burst(f.x, f.y + 0.6, f.z, f.team === TEAM_BLUE ? 0x3f8dff : 0xff4d4d);
@@ -1483,6 +1544,7 @@ function updateFighter(f, dt) {
     return;
   }
 
+  fireFollowUps(f, dt); // before any new click, which restarts the count
   if (!f.isAI) {
     const forward = keys.has("w");
     const back = keys.has("s");
@@ -1700,6 +1762,7 @@ function update(dt) {
   const BULLET_SUBSTEP = 0.12;
   for (const b of bullets) {
     if (b.dead) continue;
+    if (!b.offset) leaveGun(b);
     const totalDist = BULLET_SPEED * dt;
     const steps = Math.max(1, Math.ceil(totalDist / BULLET_SUBSTEP));
     const stepDist = totalDist / steps;
@@ -1743,7 +1806,12 @@ function update(dt) {
     }
 
     b.life -= dt;
-    if (!b.dead) b.mesh.position.set(b.x, b.y, b.z);
+    if (!b.dead) {
+      b.flown += totalDist;
+      const k = Math.max(0, 1 - b.flown / TRACER_JOIN);
+      if (k === 0) b.mesh.quaternion.setFromUnitVectors(_z, _dir.set(b.dirX, b.dirY, b.dirZ).normalize());
+      b.mesh.position.set(b.x + b.offset.x * k, b.y + b.offset.y * k, b.z + b.offset.z * k);
+    }
   }
 
   bullets = bullets.filter((b) => {
@@ -2207,7 +2275,6 @@ function applyNetRevived(msg) {
 }
 
 function applyNetShot(msg) {
-  if (Number.isFinite(msg.x)) fx.muzzle(msg.x, msg.y, msg.z);
   playShootSfx(true);
 
   // Spawn the actual round, not just the flash. Showing only a muzzle flash
@@ -2309,6 +2376,9 @@ async function startGame() {
     }
   }
 
+  // Online, the server says who everyone is, ourselves included.
+  if (!mp.active) offlineCharacter = playableCharacter(loadCharacter(), (await getAccount()).player);
+  await loadCharacters(mp.active ? mp.roster.map((ent) => ent.character) : [offlineCharacter]);
   resetMatch();
   state = "playing";
   overlay.classList.add("hidden");

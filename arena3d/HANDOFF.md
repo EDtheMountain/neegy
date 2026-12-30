@@ -96,7 +96,9 @@ to only apply it to clips that actually loop.
 - `?debug` shows the readout and exposes `window.__arena` for testing.
 - Collision boxes, spawns and network messages were not changed. Keep the two burning cars symmetric, or one team gets better cover.
 - `layout.mjs`: trampolines, floating platforms and the health drop. The server imports it too, so keep it free of three.js and page code.
-- Current cache marker is `v=44` (older numbers below are stale).
+- Current cache marker is `v=45` (older numbers below are stale).
+- `characters.mjs` lists the playable characters; the server imports it too. Hazmat is bought once (0.1 SOL, `hazmat` in `ENTITLEMENTS`) and the server checks that at every match start. His model and guns are in `hazmat.js`; only the AK is in use.
+- Bullets fly from the chest but are drawn from the gun's tip (`leaveGun` in `arena3d.js`).
 
 ## READ THIS FIRST — current state (most recent session)
 

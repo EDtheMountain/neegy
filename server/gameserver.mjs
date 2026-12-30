@@ -24,6 +24,7 @@ import {
   TICK_MS, LOW_HEALTH,
 } from "./rooms.mjs";
 import { entitlementsOf } from "./store.mjs";
+import { validCharacter, DEFAULT_CHARACTER } from "../arena3d/characters.mjs";
 
 const clients = new Map(); // clientId -> client
 const clientsByTab = new Map(); // tabId -> client
@@ -108,6 +109,7 @@ export function attachGameServer(httpServer) {
         avatar: player?.avatar || null,
         displayName: player ? "@" + player.handle : "Guest",
         signedIn: Boolean(player),
+        character: DEFAULT_CHARACTER,
         room: null,
         team: null,
         disconnectedAt: null,
@@ -282,6 +284,15 @@ function handle(client, msg, conn) {
       if (client.signedIn) return;
       const name = String(msg.name || "").trim().slice(0, 20);
       client.displayName = name || "Guest";
+      if (client.room) pushRoomState(client.room);
+      return;
+    }
+
+    case "character": {
+      // Only a wish: whether they may have it is decided by characterOf() when
+      // it is used, so a purchase counts without reconnecting. A running match
+      // keeps the characters it began with.
+      client.character = validCharacter(msg.character);
       if (client.room) pushRoomState(client.room);
       return;
     }

@@ -513,6 +513,30 @@ function normalizeHipsPosition(clip, reference) {
   return clip;
 }
 
+// Where the barrel of a held gun ends, in the gun's own space, so it can be
+// followed through any animation. Measured in the aiming pose, where the barrel
+// points the way the character faces (+Z): the middle of its frontmost rim.
+export function findMuzzle(scene, animations, gunName) {
+  const posed = SkeletonUtils.clone(scene);
+  const mixer = new THREE.AnimationMixer(posed);
+  mixer.clipAction(animations.find((c) => c.name === "RifleAimingIdle")).play();
+  mixer.update(0);
+  posed.updateMatrixWorld(true);
+  const gun = posed.getObjectByName(gunName);
+  const points = [];
+  gun.traverse((o) => {
+    if (!o.isMesh) return;
+    const { position } = o.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      points.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld));
+    }
+  });
+  const box = new THREE.Box3().setFromPoints(points);
+  const rim = box.max.z - (box.max.z - box.min.z) * 0.03;
+  const tip = new THREE.Box3().setFromPoints(points.filter((p) => p.z >= rim)).getCenter(new THREE.Vector3());
+  return { gunName, point: gun.worldToLocal(tip) };
+}
+
 export function loadRiggedCharacterAsset() {
   if (!riggedCharacterAssetPromise) {
     riggedCharacterAssetPromise = gltfLoader
@@ -527,7 +551,7 @@ export function loadRiggedCharacterAsset() {
           ? [referenceTrack.values[0], referenceTrack.values[1], referenceTrack.values[2]]
           : [0, 0, 0];
         animations.forEach((clip) => normalizeHipsPosition(clip, reference));
-        return { scene: gltf.scene, animations };
+        return { scene: gltf.scene, animations, muzzle: findMuzzle(gltf.scene, animations, "Gun") };
       });
   }
   return riggedCharacterAssetPromise;
@@ -539,15 +563,17 @@ export function instantiateRiggedCharacter(asset) {
   const group = SkeletonUtils.clone(asset.scene);
 
   let bodyMat = null;
+  const clones = new Map(); // a material used by several meshes stays one material
+  const cloneOf = (m) => { if (!clones.has(m)) clones.set(m, m.clone()); return clones.get(m); };
   group.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = true;
     o.receiveShadow = true;
     const wasArray = Array.isArray(o.material);
     const srcMats = wasArray ? o.material : [o.material];
-    const clonedMats = srcMats.map((m) => m.clone());
+    const clonedMats = srcMats.map(cloneOf);
     o.material = wasArray ? clonedMats : clonedMats[0];
-    if (!bodyMat) bodyMat = clonedMats[0];
+    if (!bodyMat || clonedMats[0].name === asset.bodyMaterial) bodyMat = clonedMats[0];
   });
   if (!bodyMat) throw new Error("shooter_character.glb instance has no mesh material to tint for hit-flash");
 
@@ -577,7 +603,7 @@ export function instantiateRiggedCharacter(asset) {
   // writes a bone when its animated value changes, so the bend has to be taken
   // back off before the next mix or it would pile up on held poses.
   const spine = [];
-  group.traverse((o) => { if (o.isBone && /spine/i.test(o.name)) spine.push({ bone: o, rest: new THREE.Quaternion() }); });
+  group.traverse((o) => { if (o.isBone && /spine|abdomen|torso/i.test(o.name)) spine.push({ bone: o, rest: new THREE.Quaternion() }); });
   let bent = false;
   function beforeMix() {
     if (!bent) return;
@@ -600,8 +626,15 @@ export function instantiateRiggedCharacter(asset) {
     bent = true;
   }
 
+  // World position of the gun's tip in the current pose, written to `out`.
+  const gun = group.getObjectByName(asset.muzzle.gunName);
+  function muzzle(out) {
+    gun.updateWorldMatrix(true, false);
+    return gun.localToWorld(out.copy(asset.muzzle.point));
+  }
+
   return {
-    group, mixer, actions, play, beforeMix, aim,
+    group, mixer, actions, play, beforeMix, aim, muzzle,
     rigged: true,
     bodyMat, bodyBase: bodyMat.color.clone(),
   };

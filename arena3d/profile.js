@@ -4,6 +4,8 @@
 // without duplicating the logic, and so swapping this out for real network
 // calls later only touches this one file.
 
+import { validCharacter } from "/arena3d/characters.mjs?v=45";
+
 const PROFILE_KEY = "neegy_profile_v1";
 const SERVERS_KEY = "neegy_custom_servers_v1";
 
@@ -28,6 +30,11 @@ function safeParse(raw, fallback) {
 export function loadProfile() {
   const p = safeParse(localStorage.getItem(PROFILE_KEY), null);
   return p || { name: "", kills: 0, deaths: 0, xp: 0, gamesPlayed: 0 };
+}
+
+// The character picked on the dashboard. Kept in the profile, so per browser.
+export function loadCharacter() {
+  return validCharacter(loadProfile().character);
 }
 
 export function saveProfile(p) {

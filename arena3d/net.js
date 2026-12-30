@@ -170,6 +170,7 @@ export function ready(timeoutMs = 2500) {
 // ---------- convenience wrappers ----------
 
 export const setName = (name) => send({ t: "name", name });
+export const setCharacter = (character) => send({ t: "character", character });
 export const listRooms = () => send({ t: "rooms" });
 // Asking for a private room does not send a password: the server generates one
 // and sends it back to the creator alone. Joining one does send it.

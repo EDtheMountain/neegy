@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import { MODES } from "./modes.mjs";
 import { createHealthDrop, stepHealthDrop } from "../arena3d/layout.mjs";
+import { playableCharacter } from "../arena3d/characters.mjs";
 import { recordMatch, spendEntitlement, entitlementsOf, privateAccess } from "./store.mjs";
 
 const TICK_MS = 66; // ~15 snapshots/sec -- plenty for this pace, easy on bandwidth
@@ -282,10 +283,17 @@ export function roomStateMessage(room) {
         handle: c.handle || null,
         avatar: c.avatar || null,
         team: c.team,
+        character: characterOf(c),
         isHost: c.id === room.hostId,
       })),
     },
   };
+}
+
+// What this client plays as. The browser only says what it would like; a paid
+// character is checked against the player's record here, every time.
+function characterOf(client) {
+  return playableCharacter(client.character, client.playerId ? entitlementsOf(client.playerId) : null);
 }
 
 // ---------- match lifecycle ----------
@@ -340,7 +348,7 @@ export function startMatch(room) {
       if (human) {
         const entityId = "p:" + human.id;
         assignments.get(human.id).push({ entityId, team, slot, name: human.displayName, isBot: false });
-        room.entities.set(entityId, makeEntity(entityId, human.id, team, human.displayName, false, slot));
+        room.entities.set(entityId, makeEntity(entityId, human.id, team, human.displayName, false, slot, characterOf(human)));
       } else {
         const entityId = `b:${team}:${slot}`;
         assignments.get(room.hostId).push({ entityId, team, slot, name: null, isBot: true });
@@ -358,9 +366,10 @@ export function startMatch(room) {
 // `slot` travels in the snapshot so every client places every entity at the
 // same spawn point from the same TEAM_SPAWNS table -- without it, clients
 // would each have to invent a spawn for players they did not create.
-function makeEntity(entityId, ownerId, team, name, isBot, slot) {
+function makeEntity(entityId, ownerId, team, name, isBot, slot, character) {
   return {
     id: entityId, ownerId, team, name, isBot, slot,
+    character, // undefined (and so left out of every snapshot) for bots
     hp: 100, alive: true,
     x: 0, y: 0, z: 0, facing: 0, anim: "RifleAimingIdle",
   };
@@ -528,7 +537,7 @@ export function snapshot(room) {
     t: "snap",
     health: room.healthDrop?.spot || null,
     ents: [...room.entities.values()].map((e) => ({
-      id: e.id, team: e.team, name: e.name, isBot: e.isBot, slot: e.slot,
+      id: e.id, team: e.team, name: e.name, isBot: e.isBot, slot: e.slot, character: e.character,
       hp: e.hp, alive: e.alive,
       x: round(e.x), y: round(e.y), z: round(e.z),
       facing: round(e.facing), anim: e.anim,

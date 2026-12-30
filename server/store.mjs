@@ -166,6 +166,7 @@ export function upsertPlayer({ xUserId, handle, name, avatar }) {
     // A timestamp, not a count: 0 means "never had a pass". `??` not `||` so a
     // legitimately expired pass is not silently reset to a default.
     privateUntil: existing?.privateUntil ?? 0,
+    hazmat: existing?.hazmat ?? false,
     createdAt: existing?.createdAt ?? now,
     lastSeen: now,
   };
@@ -197,7 +198,7 @@ export function recordMatch(id, { kills = 0, deaths = 0, xp = 0 }) {
 
 export const PRIVATE_PASS_MS = 24 * 60 * 60 * 1000;
 
-// Two shapes of thing can be bought, and they are not interchangeable.
+// Three shapes of thing can be bought, and they are not interchangeable.
 //
 // `count` is a stock you draw down: ten extra lives, spent one at a time.
 // `window` is access that runs on a clock: a private-server pass good for 24
@@ -205,6 +206,8 @@ export const PRIVATE_PASS_MS = 24 * 60 * 60 * 1000;
 // per match for a private server was the earlier model and it was wrong for
 // what people actually do with one -- you set a room up for an evening with
 // friends, and a meter running on each round is the wrong shape for that.
+//
+// `unlock` is bought once and kept for good: a character.
 export const ENTITLEMENTS = {
   extraLives: {
     type: "count", field: "extraLives", perPurchase: 10, priceSol: 0.1,
@@ -213,6 +216,10 @@ export const ENTITLEMENTS = {
   privateServer: {
     type: "window", field: "privateUntil", windowMs: PRIVATE_PASS_MS, priceSol: 0.1,
     label: "Private server pass (24h)",
+  },
+  hazmat: {
+    type: "unlock", field: "hazmat", perPurchase: 1, priceSol: 0.1,
+    label: "Hazmat fighter",
   },
 };
 
@@ -232,6 +239,8 @@ export function grantEntitlement(playerId, kind, quantity) {
     // restarting it, so nobody is punished for topping up early.
     const from = Math.max(Date.now(), p[spec.field] || 0);
     p[spec.field] = from + spec.windowMs * n;
+  } else if (spec.type === "unlock") {
+    p[spec.field] = true;
   } else {
     p[spec.field] = (p[spec.field] || 0) + n;
   }
@@ -255,7 +264,7 @@ export function spendEntitlement(playerId, kind) {
   if (!spec || !p) return null;
   // A window is not a stock; there is nothing to decrement. Callers wanting to
   // know whether it is open ask privateAccess().
-  if (spec.type === "window") return null;
+  if (spec.type !== "count") return null;
   const balance = p[spec.field] || 0;
   if (balance <= 0) return null;
   p[spec.field] = balance - 1;
@@ -282,6 +291,7 @@ export function entitlementsOf(playerId) {
     privateUntil: pass.until,
     privateActive: pass.active,
     privateMsLeft: pass.msLeft,
+    hazmat: p?.hazmat === true,
   };
 }
 

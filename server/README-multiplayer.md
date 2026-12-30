@@ -92,6 +92,7 @@ All messages are JSON with a `t` (type) field.
 |---|---|---|
 | `hello` | `tabId` | Always sent first; drives reconnect adoption |
 | `name` | `name` | Guests only; ignored for signed-in players |
+| `character` | `character` | An id from `arena3d/characters.mjs`; anything else, or one the player has not bought, becomes the default. Applies from the next match start |
 | `rooms` | — | Request the room list |
 | `create` | `name`, `mode` | Creates and joins |
 | `join` | `roomId` | Re-sending while already in the room resyncs |
@@ -115,7 +116,7 @@ routed through the server the way bullet hits are.
 | `room` | Full room state incl. `members`, `hostId`, `countdownMs` |
 | `joined` | `roomId` |
 | `start` | `mode`, `roomName`, `roomId`, `you {team}`, `owned[]`, `resumed?` |
-| `snap` | `ents[]`, `health` (where the health drop is, or null) — ~15/sec, positions rounded to 2dp |
+| `snap` | `ents[]` (players carry their `character`), `health` (where the health drop is, or null) — ~15/sec, positions rounded to 2dp |
 | `heal` | `id`, `hp` — someone took the health drop. The server decides this from reported positions |
 | `damage` | `id`, `hp`, `by` |
 | `death` | `id`, `by` |

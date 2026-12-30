@@ -20,7 +20,7 @@ import { encodeBase58, isValidSolanaAddress } from "./base58.mjs";
 import { buildTransferMessageBase58, buildTransferTransactionBase58 } from "./solana-tx.mjs";
 import {
   createPayment, getPayment, uncheckedPayments, awaitingCheck, markPaid, expirePayment,
-  grantEntitlement, ENTITLEMENTS, signatureAlreadyUsed,
+  grantEntitlement, ENTITLEMENTS, signatureAlreadyUsed, getPlayer,
 } from "./store.mjs";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
@@ -106,6 +106,10 @@ export function startPayment(playerId, product) {
   if (!config.enabled) throw new Error("Payments are not switched on for this server.");
   const spec = ENTITLEMENTS[product];
   if (!spec) throw new Error("Unknown product.");
+  // An unlock is kept for good, so a second payment would buy nothing.
+  if (spec.type === "unlock" && getPlayer(playerId)?.[spec.field]) {
+    throw new Error("You already own this.");
+  }
 
   // 32 random bytes. A reference does not need to be a key anyone can sign
   // for: it is only ever an address to look up, never an account that is read

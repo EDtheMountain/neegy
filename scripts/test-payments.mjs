@@ -156,6 +156,24 @@ const extended = store.privateAccess("x:1");
 check("buying again extends, not restarts", Math.abs(extended.until - (untilBefore + 24 * 3600000)) < 60000,
   `${(extended.msLeft / 3600000).toFixed(1)}h left`);
 
+// ---------- the Hazmat unlock ----------
+
+const { playableCharacter } = await import("../arena3d/characters.mjs");
+const plays = () => playableCharacter("hazmat", store.entitlementsOf("x:1"));
+check("hazmat is locked before buying", plays() === "neegy", plays());
+inv = await invoice("hazmat");
+scenario = { signatures: [{ signature: "sigHAZSHORT", err: null }], transactions: { sigHAZSHORT: tx({ credited: PRICE_LAMPORTS - 1 }) } };
+await checkPayment(inv.reference);
+check("underpaying does not unlock hazmat", plays() === "neegy", plays());
+scenario = { signatures: [{ signature: "sigHAZ", err: null }], transactions: { sigHAZ: tx() } };
+rec = await checkPayment(inv.reference);
+check("0.1 SOL unlocks hazmat", rec.status === "paid" && plays() === "hazmat", plays());
+store.upsertPlayer({ xUserId: "1", handle: "buyer", name: "Buyer" });
+check("hazmat survives signing in again", plays() === "hazmat", plays());
+let twice = "";
+await invoice("hazmat").catch((e) => { twice = e.message; });
+check("hazmat cannot be bought twice", /already own/.test(twice), twice);
+
 // ---------- the deadline passing while nobody was looking ----------
 //
 // The host stops the server when it is idle, so time can jump straight past

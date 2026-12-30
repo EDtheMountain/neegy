@@ -1,10 +1,11 @@
 import {
-  loadProfile, saveProfile, loadCustomServers, addCustomServer,
+  loadProfile, saveProfile, loadCharacter, loadCustomServers, addCustomServer,
   FLAVOR_SERVERS, MOCK_LEADERBOARD, MODES,
-} from "/arena3d/profile.js?v=44";
-import { getAccount, logout, fetchLeaderboard } from "/arena3d/account.js?v=44";
-import * as net from "/arena3d/net.js?v=44";
-import { qrSvg } from "/arena3d/qr.js?v=44";
+} from "/arena3d/profile.js?v=45";
+import { getAccount, logout, fetchLeaderboard } from "/arena3d/account.js?v=45";
+import * as net from "/arena3d/net.js?v=45";
+import { CHARACTERS, validCharacter, playableCharacter } from "/arena3d/characters.mjs?v=45";
+import { qrSvg } from "/arena3d/qr.js?v=45";
 
 const playerNameEl = document.getElementById("playerName");
 const guestChip = document.getElementById("guestChip");
@@ -90,7 +91,7 @@ let currentRoom = null; // the room we are actually sitting in, server-side
 let myClientId = null;
 // Paid balances, authoritative from the server (`welcome`, then `entitlements`
 // after anything spends one). Never inferred locally -- the server owns these.
-let entitlements = { extraLives: 0, privateUntil: 0, privateActive: false, privateMsLeft: 0 };
+let entitlements = { extraLives: 0, privateUntil: 0, privateActive: false, privateMsLeft: 0, hazmat: false };
 // What the server will and will not sell, answered by /api/pay/config. Null
 // until that lands, which is why the buy buttons start disabled.
 let payConfig = null;
@@ -166,6 +167,57 @@ function renderIdentity() {
   }
 }
 
+// ---------- character ----------
+
+const characterPicker = document.getElementById("characterPicker");
+characterPicker.innerHTML = Object.entries(CHARACTERS).map(([id, c]) => `
+  <div class="dash-character">
+    <label>
+      <input type="radio" name="character" value="${id}" />
+      <img src="/assets/web/game/character-${id}.webp" alt="" width="300" height="300" />
+      <span class="dash-character-info">
+        <strong>${c.name}</strong>
+        <span class="dash-character-gun">${c.gun}</span>
+        ${c.perks.map((perk) => `<span>${perk}</span>`).join("")}
+      </span>
+    </label>
+    ${c.product ? `<div class="dash-character-lock">
+      <button class="dash-btn-small dash-btn-locked" data-buy="${c.product}" data-buy-verb="UNLOCK · " disabled></button>
+      <span></span>
+    </div>` : ""}
+  </div>`).join("");
+
+// The saved pick is kept even while it cannot be played, so signing out and
+// back in returns to it.
+function renderCharacter() {
+  const playing = playableCharacter(loadCharacter(), entitlements);
+  for (const card of characterPicker.children) {
+    const input = card.querySelector("input");
+    const locked = playableCharacter(input.value, entitlements) !== input.value;
+    input.disabled = locked;
+    input.checked = input.value === playing;
+    card.classList.toggle("locked", locked);
+    const lock = card.querySelector(".dash-character-lock");
+    if (!lock) continue;
+    lock.hidden = !locked;
+    lock.querySelector("span").textContent = !payConfig ? ""
+      : !payConfig.enabled ? "Not on sale yet"
+      : !account ? "Sign in with X to buy"
+      : "One payment, yours to keep";
+  }
+}
+
+function pickCharacter(id) {
+  profile.character = validCharacter(id);
+  saveProfile(profile);
+  if (online) net.setCharacter(profile.character);
+  renderCharacter();
+}
+
+characterPicker.addEventListener("change", (e) => pickCharacter(e.target.value));
+// Coming back with the browser's back button can restore an older choice.
+window.addEventListener("pageshow", renderCharacter);
+
 let backendAvailable = false;
 
 playerNameEl.addEventListener("change", () => {
@@ -177,7 +229,7 @@ playerNameEl.addEventListener("change", () => {
 signOutBtn.addEventListener("click", async () => {
   await logout();
   account = null;
-  entitlements = { extraLives: 0, privateUntil: 0, privateActive: false, privateMsLeft: 0 };
+  entitlements = { extraLives: 0, privateUntil: 0, privateActive: false, privateMsLeft: 0, hazmat: false };
   renderIdentity();
   renderProfile();
   renderLeaderboard();
@@ -196,6 +248,7 @@ signOutBtn.addEventListener("click", async () => {
       privateUntil: account.privateUntil || 0,
       privateActive: Boolean(account.privateActive),
       privateMsLeft: account.privateMsLeft || 0,
+      hazmat: account.hazmat === true,
     };
   }
   if (backendAvailable) realLeaderboard = await fetchLeaderboard();
@@ -287,7 +340,7 @@ function renderBuyButtons() {
     btn.disabled = !sellable;
     btn.classList.toggle("dash-btn-locked", !sellable);
     btn.classList.toggle("dash-btn-primary", sellable);
-    btn.textContent = product ? `${product.priceSol} SOL` : "0.1 SOL";
+    btn.textContent = (btn.dataset.buyVerb || "") + (product ? `${product.priceSol} SOL` : "0.1 SOL");
   }
   if (!payConfig) payNote.textContent = "Checking whether payments are available...";
   else if (!payConfig.enabled) payNote.textContent = "Checkout opens once SOL payments are switched on.";
@@ -295,6 +348,7 @@ function renderBuyButtons() {
   else payNote.textContent = "Pay from any Solana wallet. Credited automatically, usually within a minute.";
   // Devnet must be impossible to mistake for the real thing.
   testnetWarning.hidden = !(payConfig?.enabled && !payConfig.live);
+  renderCharacter();
 }
 
 (async () => {
@@ -423,7 +477,10 @@ function pollPayment() {
             privateUntil: body.player.privateUntil,
             privateActive: body.player.privateActive,
             privateMsLeft: body.player.privateMsLeft,
+            hazmat: body.player.hazmat,
           };
+          // Someone who just bought a character wants to play as them.
+          if (CHARACTERS[body.product]?.product) pickCharacter(body.product);
           renderEntitlements();
         }
         return;
@@ -890,6 +947,7 @@ function setOnline(next) {
     // Guests announce the name they typed; signed-in players are already known
     // to the server from the session cookie and cannot rename themselves.
     if (!account && profile.name) net.setName(profile.name);
+    net.setCharacter(loadCharacter());
     net.listRooms();
   }
   renderServers();
@@ -1009,7 +1067,7 @@ function renderNetLobby(room) {
   const parts = [];
   for (const m of room.members) {
     const you = m.id === myClientId ? " (you)" : "";
-    parts.push(`<span class="dash-lobby-slot filled human">${escapeHtml(m.name)}${you}${m.isHost ? " ★" : ""}</span>`);
+    parts.push(`<span class="dash-lobby-slot filled human">${escapeHtml(m.name)}${you}${m.isHost ? " ★" : ""} · ${CHARACTERS[validCharacter(m.character)].name}</span>`);
   }
   // Slots nobody has taken become bots the host simulates, so a 3v3 or 5v5 is
   // playable without waiting for ten strangers.

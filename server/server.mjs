@@ -141,6 +141,7 @@ function publicPlayer(p) {
     // Sent as a duration as well as a deadline, so the page never has to trust
     // the device clock to work out whether a pass is still good.
     privateMsLeft: Math.max(0, privateUntil - Date.now()),
+    hazmat: p.hazmat === true,
   };
 }
 
