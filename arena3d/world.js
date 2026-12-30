@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { SUN_DIR, fbm, mulberry } from "/arena3d/gfx.js?v=45";
+import { SUN_DIR, fbm, mulberry } from "/arena3d/gfx.js?v=46";
 
 const sunGlsl = `vec3(${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)})`;
 

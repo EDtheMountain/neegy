@@ -4,7 +4,7 @@
 // without duplicating the logic, and so swapping this out for real network
 // calls later only touches this one file.
 
-import { validCharacter } from "/arena3d/characters.mjs?v=45";
+import { validCharacter } from "/arena3d/characters.mjs?v=46";
 
 const PROFILE_KEY = "neegy_profile_v1";
 const SERVERS_KEY = "neegy_custom_servers_v1";

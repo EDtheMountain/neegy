@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { findMuzzle } from "/arena3d/character.js?v=45";
+import { findMuzzle } from "/arena3d/character.js?v=46";
 
 // "Character Hazmat" by Quaternius (CC0), https://poly.pizza/m/z3TSQYx1Kn
 //

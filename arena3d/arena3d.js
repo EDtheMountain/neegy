@@ -1,17 +1,17 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=45";
-import { loadHazmatAsset } from "/arena3d/hazmat.js?v=45";
-import { loadProfile, loadCharacter, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=45";
-import { submitMatchResult, getAccount } from "/arena3d/account.js?v=45";
-import { playableCharacter } from "/arena3d/characters.mjs?v=45";
-import * as MP from "/arena3d/mp.js?v=45";
-import { mp } from "/arena3d/mp.js?v=45";
-import * as GFX from "/arena3d/gfx.js?v=45";
-import * as WORLD from "/arena3d/world.js?v=45";
-import { Effects } from "/arena3d/fx.js?v=45";
-import { createHud } from "/arena3d/hud.js?v=45";
-import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=45";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=46";
+import { loadHazmatAsset } from "/arena3d/hazmat.js?v=46";
+import { loadProfile, loadCharacter, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=46";
+import { submitMatchResult, getAccount } from "/arena3d/account.js?v=46";
+import { playableCharacter } from "/arena3d/characters.mjs?v=46";
+import * as MP from "/arena3d/mp.js?v=46";
+import { mp } from "/arena3d/mp.js?v=46";
+import * as GFX from "/arena3d/gfx.js?v=46";
+import * as WORLD from "/arena3d/world.js?v=46";
+import { Effects } from "/arena3d/fx.js?v=46";
+import { createHud } from "/arena3d/hud.js?v=46";
+import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=46";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
@@ -1728,6 +1728,40 @@ function updateHealthDrop() {
 }
 
 // ---------- main update ----------
+// Has this bullet reached an enemy? If so it lands: the hit is shown, and
+// claimed or applied. Returns whether the bullet is spent.
+function hitFighter(b) {
+  for (const target of fighters) {
+    if (!target.alive || target.team === b.owner.team) continue;
+    const dx = b.x - target.x, dz = b.z - target.z, dy = b.y - (target.y + SPRITE_H * 0.5);
+    if (Math.hypot(dx, dz) < 0.55 && Math.abs(dy) < SPRITE_H * 0.55) {
+      // Feedback (spark, sound, bullet consumed) is immediate either way --
+      // waiting a round trip to show a hit would feel broken.
+      fx.impact(b.x, b.y, b.z, 0xff5f6d, 7);
+      if (b.owner === player) gameHud.hitMarker();
+      scene.remove(b.mesh);
+      b.life = -1;
+      playHitSfx();
+
+      if (mp.active) {
+        // Health is the server's to decide, so only bullets we are actually
+        // responsible for get to file a claim -- otherwise every client in
+        // the match would report the same hit and multiply the damage.
+        if (!b.owner.isRemote) MP.claimHit(target, b.dmg);
+        target.hitFlash = 0.35;
+        return true;
+      }
+
+      target.hp = Math.max(0, target.hp - b.dmg);
+      target.hitFlash = 0.35;
+      target.hitReactionTimer = HIT_REACTION_DURATION;
+      if (target.hp <= 0) { target.alive = false; registerKill(b.owner, target); }
+      return true;
+    }
+  }
+  return false;
+}
+
 function update(dt) {
   // Pull remote characters toward the latest snapshot before anything reads
   // their positions this frame (AI targeting, bullet collision, the camera).
@@ -1803,6 +1837,9 @@ function update(dt) {
         b.dead = true;
         break;
       }
+      // Every step, like the walls: on a slow device one frame's travel is
+      // wider than a player.
+      if (hitFighter(b)) { b.dead = true; break; }
     }
 
     b.life -= dt;
@@ -1821,39 +1858,6 @@ function update(dt) {
     }
     return true;
   });
-
-  for (const b of bullets) {
-    if (b.life <= 0) continue;
-    for (const target of fighters) {
-      if (!target.alive || target.team === b.owner.team) continue;
-      const dx = b.x - target.x, dz = b.z - target.z, dy = b.y - (target.y + SPRITE_H * 0.5);
-      if (Math.hypot(dx, dz) < 0.55 && Math.abs(dy) < SPRITE_H * 0.55) {
-        // Feedback (spark, sound, bullet consumed) is immediate either way --
-        // waiting a round trip to show a hit would feel broken.
-        fx.impact(b.x, b.y, b.z, 0xff5f6d, 7);
-        if (b.owner === player) gameHud.hitMarker();
-        scene.remove(b.mesh);
-        b.life = -1;
-        playHitSfx();
-
-        if (mp.active) {
-          // Health is the server's to decide, so only bullets we are actually
-          // responsible for get to file a claim -- otherwise every client in
-          // the match would report the same hit and multiply the damage.
-          if (!b.owner.isRemote) MP.claimHit(target, b.dmg);
-          target.hitFlash = 0.35;
-          break;
-        }
-
-        target.hp = Math.max(0, target.hp - b.dmg);
-        target.hitFlash = 0.35;
-        target.hitReactionTimer = HIT_REACTION_DURATION;
-        if (target.hp <= 0) { target.alive = false; registerKill(b.owner, target); }
-        break;
-      }
-    }
-  }
-  bullets = bullets.filter((b) => b.life > 0);
 
   checkMatchEnd();
 
