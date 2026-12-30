@@ -19,7 +19,7 @@ import crypto from "node:crypto";
 import { encodeBase58, isValidSolanaAddress } from "./base58.mjs";
 import { buildTransferMessageBase58, buildTransferTransactionBase58 } from "./solana-tx.mjs";
 import {
-  createPayment, getPayment, pendingPayments, markPaid, expireStalePayments,
+  createPayment, getPayment, uncheckedPayments, awaitingCheck, markPaid, expirePayment,
   grantEntitlement, ENTITLEMENTS, signatureAlreadyUsed,
 } from "./store.mjs";
 
@@ -160,15 +160,23 @@ function transferredToTreasury(tx, lamports) {
   return delta >= lamports ? delta : null;
 }
 
-// Checks one invoice against the chain. Returns the updated record. Safe to
+// A transfer sent in the last seconds before the deadline still needs time to
+// be finalized before a lookup can see it.
+const EXPIRY_GRACE_MS = 2 * 60 * 1000;
+
+// Checks one invoice against the chain, and expires it if it is past its
+// deadline and the chain says it was not paid. Returns the updated record. Safe to
 // call as often as you like: the credit happens inside markPaid(), which fires
 // only once per reference and only once per signature.
 export async function checkPayment(reference) {
   const record = getPayment(reference);
   if (!record) return null;
-  if (record.status !== "pending") return record;
+  if (!awaitingCheck(record)) return record;
   if (!config.enabled) return record;
 
+  // Judged from before the lookup, so the answer is never older than the grace.
+  const overdue = Date.now() > record.expiresAt + EXPIRY_GRACE_MS;
+  let unsure = false;
   let signatures;
   try {
     // `finalized`, not `confirmed`: this is money, and a confirmed block can
@@ -182,7 +190,7 @@ export async function checkPayment(reference) {
     console.warn(`[pay] lookup failed for ${reference.slice(0, 8)}...:`, err.message);
     return record;
   }
-  if (!Array.isArray(signatures) || signatures.length === 0) return record;
+  if (!Array.isArray(signatures)) return record;
 
   for (const { signature, err } of signatures) {
     if (err) continue;
@@ -195,8 +203,11 @@ export async function checkPayment(reference) {
       ]);
     } catch (err2) {
       console.warn(`[pay] tx fetch failed ${signature.slice(0, 8)}...:`, err2.message);
+      unsure = true;
       continue;
     }
+    // Listed but not readable yet: no answer, which is not the same as "no".
+    if (!tx) { unsure = true; continue; }
     const received = transferredToTreasury(tx, record.lamports);
     if (received === null) continue;
 
@@ -208,7 +219,8 @@ export async function checkPayment(reference) {
     console.log(`[pay] credited ${record.product} to ${record.playerId} (${signature.slice(0, 12)}..., ${received} lamports)`);
     return getPayment(reference);
   }
-  return record;
+  if (overdue && !unsure) expirePayment(reference);
+  return getPayment(reference);
 }
 
 // Builds the message a browser wallet will sign for this invoice. The payer's
@@ -220,6 +232,7 @@ export async function buildWalletTransaction(reference, payerAddress) {
   const record = getPayment(reference);
   if (!record) throw new Error("no such payment");
   if (record.status !== "pending") throw new Error("that payment is already settled");
+  if (Date.now() > record.expiresAt) throw new Error("that payment has expired -- start a new one");
   if (!config.enabled) throw new Error("payments are not switched on");
 
   // A blockhash goes stale in about a minute, so it is fetched per attempt
@@ -249,6 +262,30 @@ export async function buildWalletTransaction(reference, payerAddress) {
 // one that actually loses money: the player pays and then closes the tab, or
 // a deploy restarts the server while their wallet is still confirming.
 // Without it their SOL is gone and their account never changes.
+//
+// Public RPC endpoints rate limit, so it is a few at a time, longest-unchecked
+// first: taking the same five every time would let five abandoned invoices
+// hide a paid one behind them.
+const lastChecked = new Map();
+let sweeping = false;
+
+export async function sweepPayments() {
+  if (sweeping) return; // a slow RPC can make one sweep outlast the interval
+  sweeping = true;
+  try {
+    const due = uncheckedPayments()
+      .sort((a, b) => (lastChecked.get(a.reference) || 0) - (lastChecked.get(b.reference) || 0))
+      .slice(0, 5);
+    for (const { reference } of due) {
+      lastChecked.set(reference, Date.now());
+      const record = await checkPayment(reference);
+      if (!awaitingCheck(record)) lastChecked.delete(reference);
+    }
+  } finally {
+    sweeping = false;
+  }
+}
+
 export function startPaymentSweep() {
   if (!config.enabled) return null;
   // The ENTIRE body is guarded, not just the network call. An async
@@ -259,16 +296,7 @@ export function startPaymentSweep() {
   // must never be able to stop people playing.
   const timer = setInterval(async () => {
     try {
-      expireStalePayments();
-      // Public RPC endpoints rate limit, and a backlog here is never urgent --
-      // a few at a time is plenty.
-      for (const record of pendingPayments().slice(0, 5)) {
-        try {
-          await checkPayment(record.reference);
-        } catch (err) {
-          console.warn("[pay] sweep error:", err.message);
-        }
-      }
+      await sweepPayments();
     } catch (err) {
       console.warn("[pay] sweep failed:", err.message);
     }

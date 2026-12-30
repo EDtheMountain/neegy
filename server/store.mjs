@@ -322,10 +322,18 @@ export function getPayment(reference) {
   return payments[reference] || null;
 }
 
-// Only what the sweep should still be asking the chain about.
-export function pendingPayments() {
-  const now = Date.now();
-  return Object.values(payments).filter((p) => p.status === "pending" && p.expiresAt > now);
+// Everything the chain still has to be asked about. Being past its deadline
+// does not take an invoice off this list: the host stops this process when
+// nobody is visiting, so the deadline can pass with the payment sitting on
+// chain unseen. `finalCheck` marks an invoice that was looked up after its
+// deadline and really was not paid; expired records without it date from when
+// they were expired unchecked, and get that one look too.
+export function awaitingCheck(p) {
+  return p.status === "pending" || (p.status === "expired" && !p.finalCheck);
+}
+
+export function uncheckedPayments() {
+  return Object.values(payments).filter(awaitingCheck);
 }
 
 export function signatureAlreadyUsed(signature) {
@@ -346,17 +354,16 @@ export function markPaid(reference, signature) {
   return p;
 }
 
-export function expireStalePayments() {
-  const now = Date.now();
-  let n = 0;
-  for (const p of Object.values(payments)) {
-    if (p.status === "pending" && p.expiresAt <= now) { p.status = "expired"; n++; }
-  }
-  // Paid records are kept as the receipt trail -- they are the only proof on
-  // this side that a given signature was honoured, and they are what a manual
-  // repair would be checked against.
-  if (n) savePayments();
-  return n;
+// Only for an invoice the chain has just been asked about, after its deadline.
+// Records are kept rather than deleted: the paid ones are the only proof on
+// this side that a given signature was honoured, and they are what a manual
+// repair would be checked against.
+export function expirePayment(reference) {
+  const p = payments[reference];
+  if (!p || !awaitingCheck(p)) return;
+  p.status = "expired";
+  p.finalCheck = true;
+  savePayments();
 }
 
 export function paymentsForPlayer(playerId, limit = 10) {

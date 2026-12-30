@@ -27,13 +27,17 @@ function check(name, pass, detail) {
 // A stand-in Solana RPC. Each test sets `scenario` to whatever the chain
 // should appear to say for the next lookup.
 let scenario = { signatures: [], transactions: {} };
+const asked = []; // every reference looked up, in order
 const rpcServer = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
   req.on("end", () => {
     const { method, params } = JSON.parse(raw);
+    if (scenario.down) { res.writeHead(503); return res.end(); }
+    if (method === "getSignaturesForAddress") asked.push(params[0]);
+    const signaturesFor = scenario.byReference?.[params[0]] ?? scenario.signatures;
     let result = null;
-    if (method === "getSignaturesForAddress") result = scenario.signatures;
+    if (method === "getSignaturesForAddress") result = signaturesFor;
     if (method === "getTransaction") result = scenario.transactions[params[0]] ?? null;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
@@ -56,7 +60,7 @@ process.env.SOLANA_RPC_URL = rpcUrl;
 process.env.SOLANA_CLUSTER = "devnet";
 process.env.TREASURY_ADDRESS = TREASURY;
 
-const { configurePayments, startPayment, checkPayment } = await import("../server/payments.mjs");
+const { configurePayments, startPayment, checkPayment, sweepPayments, buildWalletTransaction } = await import("../server/payments.mjs");
 const store = await import("../server/store.mjs");
 configurePayments(process.env);
 
@@ -151,6 +155,72 @@ await checkPayment(inv.reference);
 const extended = store.privateAccess("x:1");
 check("buying again extends, not restarts", Math.abs(extended.until - (untilBefore + 24 * 3600000)) < 60000,
   `${(extended.msLeft / 3600000).toFixed(1)}h left`);
+
+// ---------- the deadline passing while nobody was looking ----------
+//
+// The host stops the server when it is idle, so time can jump straight past
+// the deadline between two sweeps. Moving the clock is the same thing.
+
+const realNow = Date.now;
+const later = (minutes) => { const t = realNow() + minutes * 60000; Date.now = () => t; };
+const lives = () => store.getPlayer("x:1").extraLives;
+const quiet = { signatures: [], transactions: {} };
+const settleAll = async () => { for (let i = 0; i < 6; i++) await sweepPayments(); };
+
+// clear out what the cases above left pending
+scenario = quiet; later(60); await settleAll(); Date.now = realNow;
+
+inv = await invoice("extraLives");
+let before = lives();
+later(180);
+scenario = { signatures: [{ signature: "sigSLEPT", err: null }], transactions: { sigSLEPT: tx() } };
+await sweepPayments();
+check("paid while the server slept is credited", store.getPayment(inv.reference).status === "paid" && lives() === before + 10,
+  `status=${store.getPayment(inv.reference).status}`);
+await sweepPayments();
+check("and credited only once", lives() === before + 10, `extraLives=${lives()}`);
+Date.now = realNow;
+
+inv = await invoice("extraLives");
+scenario = quiet;
+later(46);
+rec = await checkPayment(inv.reference);
+check("just past the deadline is not given up on", rec.status === "pending", `status=${rec.status}`);
+let refused = "";
+await buildWalletTransaction(inv.reference, OTHER).catch((e) => { refused = e.message; });
+check("but no new wallet transaction is offered", /expired/.test(refused), refused);
+later(60);
+scenario = { down: true };
+rec = await checkPayment(inv.reference);
+check("overdue with the RPC down stays pending", rec.status === "pending", `status=${rec.status}`);
+scenario = { signatures: [{ signature: "sigUNREADABLE", err: null }], transactions: {} };
+rec = await checkPayment(inv.reference);
+check("overdue with an unreadable transaction stays pending", rec.status === "pending", `status=${rec.status}`);
+scenario = quiet;
+rec = await checkPayment(inv.reference);
+check("overdue and truly unpaid expires", rec.status === "expired", `status=${rec.status}`);
+let askedBefore = asked.length;
+await settleAll();
+check("an expired invoice is not looked up again", asked.length === askedBefore, `${asked.length - askedBefore} lookups`);
+Date.now = realNow;
+
+// expired by the old code, which never looked
+inv = await invoice("extraLives");
+before = lives();
+Object.assign(store.getPayment(inv.reference), { status: "expired", expiresAt: realNow() - 86400000 });
+scenario = { signatures: [{ signature: "sigOLD", err: null }], transactions: { sigOLD: tx() } };
+await sweepPayments();
+check("wrongly expired earlier is put right", store.getPayment(inv.reference).status === "paid" && lives() === before + 10,
+  `status=${store.getPayment(inv.reference).status}`);
+
+// abandoned invoices must not hide a paid one queued behind them
+for (let i = 0; i < 7; i++) await invoice("extraLives");
+inv = await invoice("extraLives");
+scenario = { ...quiet, byReference: { [inv.reference]: [{ signature: "sigQUEUED", err: null }] }, transactions: { sigQUEUED: tx() } };
+await sweepPayments();
+await sweepPayments();
+check("a paid invoice behind seven abandoned ones is found", store.getPayment(inv.reference).status === "paid",
+  `status=${store.getPayment(inv.reference).status}`);
 
 // ---------- a flaky RPC must not read as a failed payment ----------
 
