@@ -119,7 +119,7 @@
 
   var upright = matchMedia("(max-aspect-ratio: 1/1)");
   function pickHeroFile() {
-    hero.src = DIR + (upright.matches ? "hero-tall" : "hero-wide") + ".mp4?v=1";
+    hero.src = DIR + (upright.matches ? "hero-tall" : "hero-wide") + ".mp4?v=2";
   }
 
   if (hero && pauseBtn) {
@@ -153,7 +153,7 @@
       e.preventDefault();
       if (!trailer.getAttribute("src")) {
         var big = innerWidth * (window.devicePixelRatio || 1) > 1400 && !net.saveData;
-        trailer.src = DIR + (big ? "neegy-trailer-1080" : "neegy-trailer-720") + ".mp4?v=2";
+        trailer.src = DIR + (big ? "neegy-trailer-1080" : "neegy-trailer-720") + ".mp4?v=3";
       }
       trailerIsOpen = true;
       if (hero && pauseBtn) syncHero();
