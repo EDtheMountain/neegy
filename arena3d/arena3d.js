@@ -1,15 +1,15 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=43";
-import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=43";
-import { submitMatchResult } from "/arena3d/account.js?v=43";
-import * as MP from "/arena3d/mp.js?v=43";
-import { mp } from "/arena3d/mp.js?v=43";
-import * as GFX from "/arena3d/gfx.js?v=43";
-import * as WORLD from "/arena3d/world.js?v=43";
-import { Effects } from "/arena3d/fx.js?v=43";
-import { createHud } from "/arena3d/hud.js?v=43";
-import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=43";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=44";
+import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=44";
+import { submitMatchResult } from "/arena3d/account.js?v=44";
+import * as MP from "/arena3d/mp.js?v=44";
+import { mp } from "/arena3d/mp.js?v=44";
+import * as GFX from "/arena3d/gfx.js?v=44";
+import * as WORLD from "/arena3d/world.js?v=44";
+import { Effects } from "/arena3d/fx.js?v=44";
+import { createHud } from "/arena3d/hud.js?v=44";
+import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=44";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
@@ -1139,6 +1139,92 @@ function countActiveAITeamShooters(f) {
   return n;
 }
 
+// ---- errands: a bot breaking off to fetch the health drop, or to take the
+// high ground on a floating platform ----
+const between = (lo, hi) => lo + Math.random() * (hi - lo);
+const platformAt = (x, z) => PLATFORMS.find((p) => footprintXZ(p, x, z));
+const nearestTo = (f, list, at = (o) => o) => list.reduce((best, o) => {
+  const d = Math.hypot(at(o)[0] - f.x, at(o)[1] - f.z);
+  return !best || d < best.d ? { o, d } : best;
+}, null);
+
+function chooseErrand(f, target) {
+  const mates = fighters.filter((o) => o !== f && o.isAI && o.alive && o.team === f.team && !o.isRemote);
+  const drop = healthSpot();
+  if (drop && f.hp <= 80) {
+    const far = (o) => Math.hypot(o.x - drop.x, o.z - drop.z);
+    // one runner per squad, the closest hurt one, and that can be a human the
+    // bot should leave it to -- unless this bot is desperate
+    const closer = fighters.some((o) => o !== f && o.alive && o.team === f.team && o.hp <= 80 && far(o) < far(f));
+    const mine = !closer && !mates.some((o) => o.errand?.kind === "health");
+    if (mine || f.hp <= 40) return { kind: "health", drop, x: drop.x, z: drop.z, platform: drop.y > 1 ? platformAt(drop.x, drop.z) : null, left: 25 };
+  }
+  if (f.perchWait > 0) return null;
+  const pad = nearestTo(f, TRAMPOLINE_SPOTS);
+  if (pad.d > 30) return null;
+  f.perchWait = between(5, 9);
+  // much keener when the enemy is already up there
+  if (Math.random() > (target.y > 8 ? 0.95 : 0.6)) return null;
+  if (mates.filter((o) => o.errand?.kind === "perch").length >= (TEAM_SIZE > 3 ? 2 : 1)) return null;
+  const free = PLATFORMS.filter((p) => p.z === pad.o[1] && !mates.some((o) => o.errand?.platform === p));
+  if (!free.length) return null;
+  const platform = free[Math.floor(Math.random() * free.length)];
+  return { kind: "perch", platform, x: platform.x, z: platform.z, left: 25, stay: between(5, 9) };
+}
+
+// Where the current errand wants the bot to walk right now, or null when there
+// is none. Worked out from its position alone, so a missed bounce or a shove
+// off the edge just sends it round again.
+function errandStep(f, target, dt) {
+  f.perchWait = (f.perchWait ?? between(3, 10)) - dt;
+  f.errandCheck = (f.errandCheck ?? Math.random() * 0.4) - dt;
+  let e = f.errand;
+  if (e) {
+    e.left -= dt;
+    if (e.left <= 0 || (e.kind === "health" && (healthSpot()?.x !== e.drop.x || healthSpot()?.z !== e.drop.z || f.hp >= MAX_HP))) e = f.errand = null;
+  }
+  // a bot on its way up to a perch still drops that for health it needs
+  if ((!e || e.kind === "perch") && f.errandCheck <= 0) {
+    f.errandCheck = 0.4;
+    const next = chooseErrand(f, target);
+    if (next && (!e || next.kind === "health")) e = f.errand = next;
+  }
+  if (!e) return null;
+
+  const p = e.platform;
+  if (!p) return { x: e.x, z: e.z, stop: 0.2 };
+  if (f.y > PLATFORM.h - 0.05 && f.onGround && footprintXZ(p, f.x, f.z)) {
+    if (e.kind === "health") return { x: e.x, z: e.z, stop: 0.2 };
+    e.stay -= dt;
+    if (e.stay <= 0) { f.errand = null; f.perchWait = between(12, 24); return null; }
+    // stand at the edge nearest the enemy, or the floor blocks every shot down
+    const clamp = (v, lo, hi) => Math.max(lo + 0.45, Math.min(hi - 0.45, v));
+    return { x: clamp(target.x, p.x1, p.x2), z: clamp(target.z, p.z1, p.z2), stop: 0.25, perched: true };
+  }
+  if (f.bounced) return { x: p.x, z: p.z, stop: 0.3 };
+  const [padX, padZ] = nearestTo(f, TRAMPOLINE_SPOTS.filter((t) => t[1] === p.z)).o;
+  if (f.onGround && Math.abs(f.y - TRAMPOLINE.h) < 0.05 && Math.hypot(f.x - padX, f.z - padZ) < TRAMPOLINE.radius * 0.7) jump(f);
+  return { x: padX, z: padZ, stop: 0.2 };
+}
+
+// Straight at the goal, stepping round whatever stops it.
+function steerTo(f, step, dt) {
+  const dx = step.x - f.x, dz = step.z - f.z, d = Math.hypot(dx, dz);
+  if (d < step.stop) { f.detour = 0; return [0, 0]; }
+  const made = Math.hypot(f.x - (f.steerX ?? f.x), f.z - (f.steerZ ?? f.z));
+  f.steerX = f.x; f.steerZ = f.z;
+  f.slowFor = f.onGround && made < MOVE_SPEED * dt * 0.4 ? (f.slowFor || 0) + dt : 0;
+  if (f.slowFor > 0.2) {
+    f.detour = between(0.5, 1.1);
+    f.detourSide = Math.random() < 0.5 ? -1 : 1;
+    f.slowFor = 0;
+  }
+  const ux = dx / d, uz = dz / d;
+  if (!(f.detour > 0)) return [ux, uz];
+  f.detour -= dt;
+  return [ux * 0.25 - uz * f.detourSide, uz * 0.25 + ux * f.detourSide];
+}
+
 function updateAI(f, dt) {
   const target = findNearestEnemy(f);
   f.currentTarget = target;
@@ -1201,12 +1287,15 @@ function updateAI(f, dt) {
     }
   }
 
-  // a hurt bot goes for a health drop it can walk to
-  const drop = healthSpot();
-  if (drop && drop.y < 1 && f.hp <= 60 && Math.hypot(drop.x - f.x, drop.z - f.z) < 22) {
-    moveX = drop.x - f.x; moveZ = drop.z - f.z;
+  // an errand beats both of the above, but the bot still shoots on the way
+  const errand = errandStep(f, target, dt);
+  if (errand) {
+    [moveX, moveZ] = steerTo(f, errand, dt);
     wantsToDuck = atCover = false;
+    // look where it is running unless there is someone near enough to fight
+    if (!errand.perched && dist > AI_PREFERRED_RANGE + 7 && Math.hypot(moveX, moveZ) > 0.01) f.facing = Math.atan2(moveX, moveZ);
   }
+  const engaging = Boolean(errand) || f.aiState === "engage";
 
   const mlen = Math.hypot(moveX, moveZ);
   if (mlen > 0.001) { moveX /= mlen; moveZ /= mlen; }
@@ -1229,7 +1318,7 @@ function updateAI(f, dt) {
     else f.stuckTimer = 0;
     // occasional tactical hop while pushing (dodges shots, breaks up the
     // silhouette) on top of the anti-stuck fallback jump
-    const tacticalJumpChance = f.aiState === "engage" && !atCover ? 0.006 : 0.0012;
+    const tacticalJumpChance = errand ? 0 : engaging && !atCover ? 0.006 : 0.0012;
     if (f.stuckTimer > 0.25 || Math.random() < tacticalJumpChance) {
       jump(f);
       f.stuckTimer = 0;
@@ -1239,14 +1328,14 @@ function updateAI(f, dt) {
 
   // tactical build: drop a wall for cover when caught in the open at
   // close-mid range, instead of only ever building near ambush range
-  if (f.aiState === "engage" && dist < 9 && structures.length < MAX_STRUCTURES && Math.random() < 0.01) {
+  if (engaging && !errand && dist < 9 && structures.length < MAX_STRUCTURES && Math.random() < 0.01) {
     placeStructure(f, "wall");
   }
 
   // ---- firing discipline: short bursts with a real pause after, and only
   // if the squad hasn't already got its cap of shooters going right now ----
-  const inFiringRange = dist < AI_PREFERRED_RANGE + 7;
-  if (f.aiState === "engage" && !f.ducking && inFiringRange) {
+  const inFiringRange = dist < AI_PREFERRED_RANGE + (errand?.perched ? 18 : 7);
+  if (engaging && !f.ducking && inFiringRange) {
     if (f.burstShotsLeft > 0 && f.cooldown <= 0) {
       if (countActiveAITeamShooters(f) < MAX_CONCURRENT_AI_SHOOTERS_PER_TEAM) {
         shoot(f);

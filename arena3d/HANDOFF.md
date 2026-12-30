@@ -96,7 +96,7 @@ to only apply it to clips that actually loop.
 - `?debug` shows the readout and exposes `window.__arena` for testing.
 - Collision boxes, spawns and network messages were not changed. Keep the two burning cars symmetric, or one team gets better cover.
 - `layout.mjs`: trampolines, floating platforms and the health drop. The server imports it too, so keep it free of three.js and page code.
-- Current cache marker is `v=43` (older numbers below are stale).
+- Current cache marker is `v=44` (older numbers below are stale).
 
 ## READ THIS FIRST — current state (most recent session)
 
