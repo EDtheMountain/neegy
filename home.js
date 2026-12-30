@@ -91,6 +91,26 @@
 
   resolvePlayState();
 
+  // ---------- support addresses ----------
+  document.querySelectorAll("[data-copy]").forEach(function (btn) {
+    var code = document.getElementById(btn.getAttribute("data-copy"));
+    var timer = 0;
+    function say(text) {
+      btn.textContent = text;
+      clearTimeout(timer);
+      timer = setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+    }
+    // no clipboard access: select the address so it can be copied by hand
+    function selectIt() {
+      window.getSelection().selectAllChildren(code);
+      say("Selected");
+    }
+    btn.addEventListener("click", function () {
+      if (!navigator.clipboard) return selectIt();
+      navigator.clipboard.writeText(code.textContent.trim()).then(function () { say("Copied"); }, selectIt);
+    });
+  });
+
   // ---------- hero background and trailer ----------
   //
   // Both are extras: without this script the hero shows a still and the
@@ -119,7 +139,7 @@
 
   var upright = matchMedia("(max-aspect-ratio: 1/1)");
   function pickHeroFile() {
-    hero.src = DIR + (upright.matches ? "hero-tall" : "hero-wide") + ".mp4?v=2";
+    hero.src = DIR + (upright.matches ? "hero-tall" : "hero-wide") + ".mp4?v=3";
   }
 
   if (hero && pauseBtn) {
@@ -153,7 +173,7 @@
       e.preventDefault();
       if (!trailer.getAttribute("src")) {
         var big = innerWidth * (window.devicePixelRatio || 1) > 1400 && !net.saveData;
-        trailer.src = DIR + (big ? "neegy-trailer-1080" : "neegy-trailer-720") + ".mp4?v=3";
+        trailer.src = DIR + (big ? "neegy-trailer-1080" : "neegy-trailer-720") + ".mp4?v=4";
       }
       trailerIsOpen = true;
       if (hero && pauseBtn) syncHero();

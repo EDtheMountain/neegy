@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Sora:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/home.css?v=17" />
+<link rel="stylesheet" href="/home.css?v=18" />
 </head>
 <body>
 
@@ -44,7 +44,7 @@
           <span id="playLabel">Sign in with X to play</span>
         </a>
         <!-- A plain link to the file; home.js opens it in a player on the page. -->
-        <a class="btn btn-ghost" id="trailerOpen" href="/assets/web/trailer/neegy-trailer-720.mp4?v=3">
+        <a class="btn btn-ghost" id="trailerOpen" href="/assets/web/trailer/neegy-trailer-720.mp4?v=4">
           <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3.5v17l15-8.5z"/></svg>
           <span>Watch trailer</span>
         </a>
@@ -211,9 +211,29 @@
       <a href="https://x.com/EDthemountain" target="_blank" rel="noopener noreferrer">Mountain ↗</a>
     </p>
   </div>
+  <div class="wrap support" id="support">
+    <p class="chan">Community support</p>
+    <p class="support-text">
+      Neegy is free to play. If you want to help build it, you can send a tip to either address.
+      Tips are optional and don't unlock anything in the game.
+    </p>
+    <div class="tips">
+      <div class="tip">
+        <span class="tip-net">Solana</span>
+        <code id="tipSol">6ocgsbQ463HtiYhT2M5Bp15XbsNA2H2Qh4TYhSgFFmfe</code>
+        <button class="tip-copy" type="button" data-copy="tipSol" aria-label="Copy the Solana address">Copy</button>
+      </div>
+      <div class="tip">
+        <span class="tip-net">Ethereum</span>
+        <code id="tipEth">0x8CB6e34988Ac514A95e2Ad04E0736A666CcF7942</code>
+        <button class="tip-copy" type="button" data-copy="tipEth" aria-label="Copy the Ethereum address">Copy</button>
+      </div>
+    </div>
+    <p class="support-note">Crypto transfers can't be reversed, so check the address before you send.</p>
+  </div>
 </footer>
 
-<script src="/home.js?v=14"></script>
+<script src="/home.js?v=15"></script>
   <script src="/beta.js?v=1"></script>
 </body>
 </html>

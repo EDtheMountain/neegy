@@ -326,6 +326,27 @@ footer { border-top: 1px solid var(--line); padding-block: 46px; background: #08
 .foot { display: flex; flex-wrap: wrap; gap: 18px 32px; align-items: center; justify-content: space-between; }
 .foot p { margin: 0; font-size: 0.86rem; color: var(--muted); }
 .foot .disclaimer { max-width: 52ch; font-size: 0.78rem; line-height: 1.6; }
+
+.support { margin-top: 40px; }
+.support-text { margin: 0 0 18px; max-width: 62ch; font-size: 0.92rem; color: var(--text); }
+.support-note { margin: 14px 0 0; font-size: 0.78rem; color: var(--muted); }
+.tips { display: grid; gap: 10px; }
+.tip {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 8px 16px; align-items: center;
+  padding: 10px 10px 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px;
+}
+.tip-net { font-family: var(--display); font-weight: 600; color: var(--gold); }
+/* the whole address always shows, wrapped if need be: people compare it with their wallet */
+.tip code { font-family: var(--mono); font-size: 0.86rem; overflow-wrap: anywhere; user-select: all; }
+.tip-copy {
+  min-width: 84px; min-height: 44px; padding: 0 16px; cursor: pointer; border-radius: 3px;
+  font: 600 0.86rem var(--display); color: var(--text); background: rgba(255,255,255,0.03); border: 1px solid var(--line);
+}
+.tip-copy:hover { border-color: var(--gold); color: var(--gold-hot); }
+@media (max-width: 600px) {
+  .tip { grid-template-columns: minmax(0, 1fr) auto; padding: 12px; }
+  .tip code { grid-column: 1 / -1; grid-row: 2; }
+}
 .by { font-family: var(--display); font-size: 1.02rem; letter-spacing: 0.02em; text-transform: uppercase; }
 .by a { text-decoration: none; }
 .by a:hover { text-decoration: underline; }
