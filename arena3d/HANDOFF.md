@@ -95,7 +95,8 @@ to only apply it to clips that actually loop.
 - Quality is picked from the GPU name and drops itself if frames run slow. **O** cycles it in a match; `?gfx=low|medium|high` forces it. AO, motion blur and road reflections are high only.
 - `?debug` shows the readout and exposes `window.__arena` for testing.
 - Collision boxes, spawns and network messages were not changed. Keep the two burning cars symmetric, or one team gets better cover.
-- Current cache marker is `v=40` (older numbers below are stale).
+- `layout.mjs`: trampolines, floating platforms and the health drop. The server imports it too, so keep it free of three.js and page code.
+- Current cache marker is `v=43` (older numbers below are stale).
 
 ## READ THIS FIRST — current state (most recent session)
 

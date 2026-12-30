@@ -19,7 +19,7 @@ import { attachWebSocketServer } from "./ws.mjs";
 import { sessionPlayer } from "./store.mjs";
 import {
   rooms, createRoom, joinRoom, leaveRoom, listRooms, roomStateMessage,
-  beginCountdown, startMatch, applyEntityStates, applyHit, checkMatchOver,
+  beginCountdown, startMatch, applyEntityStates, applyHit, checkMatchOver, updateHealthDrop,
   snapshot, sweepRooms, ensurePermanentRooms, spendExtraLife, passwordForHost,
   TICK_MS, LOW_HEALTH,
 } from "./rooms.mjs";
@@ -176,6 +176,8 @@ export function attachGameServer(httpServer) {
         continue;
       }
       if (room.state === "playing") {
+        const heal = updateHealthDrop(room);
+        if (heal) broadcast(room, heal);
         broadcast(room, snapshot(room));
         // Either the result, or the one-shot notice that the losing side has
         // a few seconds to spend an extra life before it becomes the result.

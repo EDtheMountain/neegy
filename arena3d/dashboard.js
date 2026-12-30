@@ -1,10 +1,10 @@
 import {
   loadProfile, saveProfile, loadCustomServers, addCustomServer,
   FLAVOR_SERVERS, MOCK_LEADERBOARD, MODES,
-} from "/arena3d/profile.js?v=41";
-import { getAccount, logout, fetchLeaderboard } from "/arena3d/account.js?v=41";
-import * as net from "/arena3d/net.js?v=41";
-import { qrSvg } from "/arena3d/qr.js?v=41";
+} from "/arena3d/profile.js?v=43";
+import { getAccount, logout, fetchLeaderboard } from "/arena3d/account.js?v=43";
+import * as net from "/arena3d/net.js?v=43";
+import { qrSvg } from "/arena3d/qr.js?v=43";
 
 const playerNameEl = document.getElementById("playerName");
 const guestChip = document.getElementById("guestChip");

@@ -115,7 +115,8 @@ routed through the server the way bullet hits are.
 | `room` | Full room state incl. `members`, `hostId`, `countdownMs` |
 | `joined` | `roomId` |
 | `start` | `mode`, `roomName`, `roomId`, `you {team}`, `owned[]`, `resumed?` |
-| `snap` | `ents[]` — ~15/sec, positions rounded to 2dp |
+| `snap` | `ents[]`, `health` (where the health drop is, or null) — ~15/sec, positions rounded to 2dp |
+| `heal` | `id`, `hp` — someone took the health drop. The server decides this from reported positions |
 | `damage` | `id`, `hp`, `by` |
 | `death` | `id`, `by` |
 | `over` | `winningTeam`, `results[]` |

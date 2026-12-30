@@ -1,14 +1,15 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=41";
-import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=41";
-import { submitMatchResult } from "/arena3d/account.js?v=41";
-import * as MP from "/arena3d/mp.js?v=41";
-import { mp } from "/arena3d/mp.js?v=41";
-import * as GFX from "/arena3d/gfx.js?v=41";
-import * as WORLD from "/arena3d/world.js?v=41";
-import { Effects } from "/arena3d/fx.js?v=41";
-import { createHud } from "/arena3d/hud.js?v=41";
+import { loadRiggedCharacterAsset, instantiateRiggedCharacter, WHITE } from "/arena3d/character.js?v=43";
+import { loadProfile, recordMatchResult, MODES, XP_PER_KILL, XP_PER_GAME } from "/arena3d/profile.js?v=43";
+import { submitMatchResult } from "/arena3d/account.js?v=43";
+import * as MP from "/arena3d/mp.js?v=43";
+import { mp } from "/arena3d/mp.js?v=43";
+import * as GFX from "/arena3d/gfx.js?v=43";
+import * as WORLD from "/arena3d/world.js?v=43";
+import { Effects } from "/arena3d/fx.js?v=43";
+import { createHud } from "/arena3d/hud.js?v=43";
+import { TRAMPOLINE, TRAMPOLINE_SPOTS, PLATFORM, PLATFORMS, HEALTH, createHealthDrop, stepHealthDrop } from "/arena3d/layout.mjs?v=43";
 
 // ---------- DOM ----------
 const canvas = document.getElementById("game");
@@ -440,6 +441,15 @@ platformMesh.receiveShadow = true;
 scene.add(platformMesh);
 const centerPlatform = { x1: -2.25, x2: 2.25, z1: -2.25, z2: 2.25, h: platformH };
 
+// ---------- trampolines, floating platforms, health drop ----------
+const trampolines = WORLD.createTrampolines(scene, TRAMPOLINE_SPOTS, TRAMPOLINE);
+WORLD.createPlatforms(scene, PLATFORMS, PLATFORM, woodMat);
+const healthMarker = WORLD.createHealthMarker(scene);
+// speed that peaks exactly TRAMPOLINE.apex above the ground, starting on the mat
+const TRAMPOLINE_SPEED = Math.sqrt(2 * -GRAVITY * (TRAMPOLINE.apex - TRAMPOLINE.h));
+const onTrampoline = (x, z) => TRAMPOLINE_SPOTS.some(([tx, tz]) => Math.hypot(x - tx, z - tz) < TRAMPOLINE.radius);
+const insidePlatform = (x, y, z) => y < PLATFORM.h && y > PLATFORM.h - PLATFORM.thick && PLATFORMS.some((p) => footprintXZ(p, x, z));
+
 // ---------- abandoned cars ----------
 // solid cover scattered along the road and the long walk between the two spawn
 // ends. This is only the collision footprint; world.js draws the cars.
@@ -542,7 +552,7 @@ function cycleQuality() {
   gameHud.toast(`GRAPHICS: ${qualityChoice.toUpperCase()}`);
 }
 
-const gameHud = createHud({ half: ARENA_HALF, lake: WORLD.LAKE, roadWidth: 5.5, buildings: buildingFootprints, blocks: [...crates, ...cars, centerPlatform], trees });
+const gameHud = createHud({ half: ARENA_HALF, lake: WORLD.LAKE, roadWidth: 5.5, buildings: buildingFootprints, blocks: [...crates, ...cars, centerPlatform], trees, platforms: PLATFORMS, trampolines: TRAMPOLINE_SPOTS });
 
 // ---------- team indicator (small floating arrow over each bot's head) ----------
 function makeArrowTexture(color) {
@@ -747,6 +757,8 @@ function resetMatch() {
 
   bullets = [];
   structures = [];
+  healthDrop = createHealthDrop(performance.now());
+  shownHealthSpot = null;
   buildCooldown = 0;
   fighters = [];
   matchStats = { kills: 0, deaths: 0 };
@@ -836,8 +848,14 @@ function rampHeightAt(ramp, x, z) {
   return t * ramp.height;
 }
 
+const MAX_BUILD_Y = 4;
 function placeStructure(f, type) {
   if (buildCooldown > 0) return;
+  // walls and ramps stand on the ground, so from up here one would appear far below
+  if (f.y > MAX_BUILD_Y) {
+    if (f.isPlayer) gameHud.toast("CAN'T BUILD UP HERE");
+    return;
+  }
   buildCooldown = BUILD_COOLDOWN;
   const dirX = Math.sin(f.facing), dirZ = Math.cos(f.facing);
   const baseX = f.x + dirX * BUILD_OFFSET;
@@ -911,6 +929,7 @@ function surfaceHeightAt(x, z) {
   for (const c of crates) if (footprintXZ(c, x, z)) best = Math.max(best, c.h);
   for (const c of cars) if (footprintXZ(c, x, z)) best = Math.max(best, c.h);
   if (footprintXZ(centerPlatform, x, z)) best = Math.max(best, centerPlatform.h);
+  if (onTrampoline(x, z)) best = Math.max(best, TRAMPOLINE.h);
   for (const s of structures) {
     if (s.type === "wall") {
       if (footprintXZ(s, x, z)) best = Math.max(best, s.h);
@@ -920,6 +939,14 @@ function surfaceHeightAt(x, z) {
     }
   }
   return best;
+}
+
+// What this fighter would land on. A floating platform only counts from above:
+// from below you pass up through it, so a bounce never ends on its underside.
+function groundUnder(f) {
+  const ground = surfaceHeightAt(f.x, f.z);
+  if (f.y >= PLATFORM.h - 0.01 && PLATFORMS.some((p) => footprintXZ(p, f.x, f.z))) return Math.max(ground, PLATFORM.h);
+  return ground;
 }
 
 function resolveBlockersXZ(f, nextX, nextZ) {
@@ -954,6 +981,49 @@ function makeTracer(x, y, z, dx, dy, dz) {
   return mesh;
 }
 
+// Would a bullet at this point be stopped? The same solids the bullet loop in
+// update() tests: cars and ramps are deliberately not among them.
+function stopsBullet(x, y, z) {
+  if (y <= 0 || insidePlatform(x, y, z)) return true;
+  const inside = (b) => y < b.h && footprintXZ(b, x, z);
+  return crates.some(inside) || trees.some(inside) || buildings.some(inside)
+    || structures.some((s) => s.type === "wall" && inside(s));
+}
+
+// The camera looks past the player's shoulder, so the crosshair's line and the
+// gun's line are different lines. Find what the crosshair is actually on, then
+// aim the gun at that point.
+const AIM_RANGE = 90, AIM_STEP = 0.15;
+function aimFromMuzzle(f) {
+  const lx = Math.sin(yaw) * Math.cos(pitch), ly = Math.sin(pitch), lz = Math.cos(yaw) * Math.cos(pitch);
+  const ox = f.x, oy = f.y + PLAYER_EYE_H * 0.85, oz = f.z;
+  const cam = cameraSpot(f);
+  // start level with the player: things between camera and player are behind the gun
+  let t = Math.max(0, (ox - cam.x) * lx + (oy - cam.y) * ly + (oz - cam.z) * lz) + 0.6;
+  for (; t < AIM_RANGE; t += AIM_STEP) {
+    const x = cam.x + lx * t, y = cam.y + ly * t, z = cam.z + lz * t;
+    if (stopsBullet(x, y, z)) break;
+    if (fighters.some((o) => o.alive && o.team !== f.team
+      && Math.hypot(x - o.x, z - o.z) < 0.4 && Math.abs(y - (o.y + SPRITE_H * 0.5)) < SPRITE_H * 0.55)) break;
+  }
+  // Nose to a wall the point is almost beside the gun; without a floor on the
+  // distance the shot would fly off sideways.
+  t = Math.max(t, cam.back + 2.5);
+  const dx = cam.x + lx * t - ox, dy = cam.y + ly * t - oy, dz = cam.z + lz * t - oz;
+  const len = Math.hypot(dx, dy, dz);
+  return [dx / len, dy / len, dz / len, len];
+}
+
+// The camera can see past a tree or corner that the gun cannot shoot past.
+function gunBlocked(f) {
+  const [dx, dy, dz, len] = aimFromMuzzle(f);
+  const oy = f.y + PLAYER_EYE_H * 0.85;
+  for (let d = 0.6; d < len - 0.8; d += 0.2) {
+    if (stopsBullet(f.x + dx * d, oy + dy * d, f.z + dz * d)) return true;
+  }
+  return false;
+}
+
 function shoot(f) {
   if (f.cooldown > 0) return;
   f.cooldown = f.isAI ? AI_SHOOT_COOLDOWN : SHOOT_COOLDOWN;
@@ -970,10 +1040,7 @@ function shoot(f) {
     const len = Math.hypot(tx, ty, tz) || 1;
     dirX = tx / len; dirY = ty / len; dirZ = tz / len;
   } else {
-    // player aims wherever the camera/crosshair is pointing, pitch included
-    dirX = Math.sin(yaw) * Math.cos(pitch);
-    dirY = Math.sin(pitch);
-    dirZ = Math.cos(yaw) * Math.cos(pitch);
+    [dirX, dirY, dirZ] = aimFromMuzzle(f);
   }
 
   const bx = f.x + dirX * 0.6, by = f.y + PLAYER_EYE_H * 0.85 + dirY * 0.3, bz = f.z + dirZ * 0.6;
@@ -1134,6 +1201,13 @@ function updateAI(f, dt) {
     }
   }
 
+  // a hurt bot goes for a health drop it can walk to
+  const drop = healthSpot();
+  if (drop && drop.y < 1 && f.hp <= 60 && Math.hypot(drop.x - f.x, drop.z - f.z) < 22) {
+    moveX = drop.x - f.x; moveZ = drop.z - f.z;
+    wantsToDuck = atCover = false;
+  }
+
   const mlen = Math.hypot(moveX, moveZ);
   if (mlen > 0.001) { moveX /= mlen; moveZ /= mlen; }
 
@@ -1157,10 +1231,8 @@ function updateAI(f, dt) {
     // silhouette) on top of the anti-stuck fallback jump
     const tacticalJumpChance = f.aiState === "engage" && !atCover ? 0.006 : 0.0012;
     if (f.stuckTimer > 0.25 || Math.random() < tacticalJumpChance) {
-      f.vy = JUMP_SPEED;
-      f.onGround = false;
+      jump(f);
       f.stuckTimer = 0;
-      playJumpSfx();
     }
   }
   f.lastX = f.x; f.lastZ = f.z;
@@ -1199,6 +1271,7 @@ window.addEventListener("keydown", (e) => {
   // after a death too fast to react to. It does nothing the rest of the time.
   if (k === "r") useExtraLife();
   if (k === "o" && !e.repeat) cycleQuality();
+  if (k === "v" && !e.repeat && !spectatorMode) shoulder = -shoulder;
   keys.add(k);
 });
 window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -1292,6 +1365,16 @@ function updateRemoteFighter(f, dt) {
   f.model.bodyMat.color.copy(f.model.bodyBase).lerp(WHITE, flashMix);
 }
 
+// Off a trampoline any jump is the big one.
+function jump(f) {
+  f.bounced = onTrampoline(f.x, f.z) && Math.abs(f.y - TRAMPOLINE.h) < 0.05;
+  f.vy = f.bounced ? TRAMPOLINE_SPEED : JUMP_SPEED;
+  f.onGround = false;
+  if (!f.bounced) { playJumpSfx(); return; }
+  playBounceSfx();
+  for (let i = 0; i < 4; i++) fx.footstep(f.x, f.y, f.z);
+}
+
 function updateFighter(f, dt) {
   // A character owned by another player: their machine decides where it is and
   // what it is doing. We only play the animation clip they told us about and
@@ -1316,11 +1399,12 @@ function updateFighter(f, dt) {
     const back = keys.has("s");
     const left = keys.has("a");
     const right = keys.has("d");
-    const jump = keys.has(" ");
+    const wantsJump = keys.has(" ");
     const duck = keys.has("shift") || keys.has("c");
     const fire = keys.has("f") || mouseDown;
 
     f.ducking = duck && f.onGround;
+    f.holdsDuck = duck;
 
     const camForwardX = Math.sin(yaw), camForwardZ = Math.cos(yaw);
     const camRightX = Math.sin(yaw - Math.PI / 2), camRightZ = Math.cos(yaw - Math.PI / 2);
@@ -1348,11 +1432,7 @@ function updateFighter(f, dt) {
     f._animFwd = f.ducking ? 0 : (forward ? 1 : 0) - (back ? 1 : 0);
     f._animRight = f.ducking ? 0 : (right ? 1 : 0) - (left ? 1 : 0);
 
-    if (jump && f.onGround) {
-      f.vy = JUMP_SPEED;
-      f.onGround = false;
-      playJumpSfx();
-    }
+    if (wantsJump && f.onGround) jump(f);
     if (fire) shoot(f);
     if (keys.has("q")) placeStructure(f, "wall");
     if (keys.has("e")) placeStructure(f, "ramp");
@@ -1364,13 +1444,19 @@ function updateFighter(f, dt) {
   if (f.hitReactionTimer > 0) f.hitReactionTimer = Math.max(0, f.hitReactionTimer - dt);
   if (f.firingTimer > 0) f.firingTimer = Math.max(0, f.firingTimer - dt);
 
-  const ground = surfaceHeightAt(f.x, f.z);
+  const ground = groundUnder(f);
   f.vy += GRAVITY * dt;
-  const nextY = f.y + f.vy * dt;
+  // the half-step term keeps a bounce the same height at any frame rate
+  const nextY = f.y + (f.vy - (f.bounced ? GRAVITY * dt / 2 : 0)) * dt;
   if (f.vy <= 0 && nextY <= ground) {
+    const falling = !f.onGround;
     f.y = ground;
     f.vy = 0;
     f.onGround = true;
+    f.bounced = false;
+    // Dropping onto a trampoline bounces too; walking on does not. Holding
+    // duck soaks it up, so there is a way to stop.
+    if (falling && !f.holdsDuck && ground === TRAMPOLINE.h && onTrampoline(f.x, f.z)) jump(f);
   } else {
     f.y = nextY;
     f.onGround = false;
@@ -1411,8 +1497,10 @@ function updateFighter(f, dt) {
   }
 
   f.model.group.position.set(f.x, f.y, f.z);
-  f.model.group.rotation.y = f.facing;
-  f.model.aim(f.facing, aimPitchOf(f, dt));
+  // only the drawing: f.facing itself steers building and is sent to others
+  const drawnFacing = f.isPlayer ? f.facing + (shoulderNow > 0 ? BODY_TURN_RIGHT : BODY_TURN_LEFT) * shoulderNow : f.facing;
+  f.model.group.rotation.y = drawnFacing;
+  f.model.aim(drawnFacing, aimPitchOf(f, dt));
 
   const flashMix = f.hitFlash > 0 ? Math.max(0, Math.sin(f.hitFlash * 40)) : 0;
   f.model.bodyMat.color.copy(f.model.bodyBase).lerp(WHITE, flashMix);
@@ -1464,6 +1552,30 @@ function updateSpectator(dt) {
   spectatorPos.y = Math.max(1.2, spectatorPos.y);
 }
 
+// ---------- health drop ----------
+// Offline we run the rules in layout.mjs ourselves. In a real match the server
+// runs the same ones, and tells us where the drop is and who took it.
+let healthDrop = createHealthDrop(0);
+let shownHealthSpot = null;
+const healthSpot = () => (mp.active ? mp.healthSpot : healthDrop.spot);
+
+function showHeal(f) {
+  fx.burst(f.x, f.y + 0.4, f.z, 0x2bff7a);
+  if (f !== player) return;
+  playHealSfx();
+  gameHud.toast(`+${HEALTH.amount}% HEALTH`);
+}
+
+function updateHealthDrop() {
+  if (!mp.active) {
+    const healed = stepHealthDrop(healthDrop, fighters, performance.now());
+    if (healed) showHeal(healed);
+  }
+  const spot = healthSpot();
+  if (spot && !shownHealthSpot) gameHud.toast(spot.y > 1 ? "HEALTH ON A PLATFORM" : "HEALTH DROPPED IN THE ARENA");
+  shownHealthSpot = spot;
+}
+
 // ---------- main update ----------
 function update(dt) {
   // Pull remote characters toward the latest snapshot before anything reads
@@ -1471,6 +1583,7 @@ function update(dt) {
   MP.applyRemoteTransforms(fighters, dt);
   for (const f of fighters) updateFighter(f, dt);
   MP.reportOwned(fighters);
+  updateHealthDrop();
   if (buildCooldown > 0) buildCooldown = Math.max(0, buildCooldown - dt);
 
   // The bar drains against the server's deadline, so it can only ever promise
@@ -1532,6 +1645,7 @@ function update(dt) {
           if (footprintXZ(bd, b.x, b.z) && b.y < bd.h) { hitColor = 0xd9a35c; break; }
         }
       }
+      if (!hitColor && insidePlatform(b.x, b.y, b.z)) hitColor = 0xc7cdd4;
       if (hitColor) {
         fx.impact(b.x, b.y, b.z, hitColor, 5);
         b.dead = true;
@@ -1604,26 +1718,71 @@ function update(dt) {
     if (f.firingTimer > 0) f.radarTimer = 1.6;
     else if (f.radarTimer > 0) f.radarTimer -= dt;
   }
-  gameHud.update({ fighters, player, yaw, spectating: spectatorMode ? spectatorPos : null });
+  gameHud.update({ health: healthSpot(), fighters, player, yaw, spectating: spectatorMode ? spectatorPos : null });
 }
 
 // ---------- camera ----------
-// A true chase/aim camera: it looks in the exact (yaw, pitch) direction the
-// player is aiming, not at the player's body. That way the crosshair (screen
-// center) always matches where shots actually travel — previously the camera
-// orbited the player but always pointed AT them, so the crosshair showed the
-// player's own back/head instead of the real aim direction, and mouse-look
-// never actually lined up with where bullets went.
-//
-// DEBUG: temporarily reverted to a raw (unsmoothed) camera and added an
-// on-screen readout of player.x/z and the real camera-to-player distance
-// every frame -- smoothing didn't visibly help, so instead of guessing
-// again we need to see the actual numbers while it happens to know whether
-// it's the tracked position oscillating, the camera distance itself, or
-// neither (i.e. it's the skinned mesh's own animated pose, unrelated to
-// camera code at all).
+// Over the shoulder: the camera looks in the exact (yaw, pitch) direction, from
+// beside the player rather than behind, so the character stays in view without
+// ever covering the crosshair. aimFromMuzzle() makes shots land on it.
+const CAM_BACK = 2.15, CAM_SIDE = 0.86, CAM_UP = 0.1;
+// How far the drawn body angles in toward the crosshair. More on the right,
+// where a straight back would hide the rifle.
+const BODY_TURN_LEFT = 0.16, BODY_TURN_RIGHT = 0.4;
+let shoulder = -1;      // 1: character on the right of the screen, -1: left (V swaps)
+let shoulderNow = -1, camBackNow = CAM_BACK, camSideNow = CAM_SIDE;
+
+// The camera has some thickness: a bare point can slide flush along a wall and
+// show the inside of it.
+const CAM_RADIUS = 0.25;
+const CAM_PROBES = [[0, 0], [CAM_RADIUS, 0], [-CAM_RADIUS, 0], [0, CAM_RADIUS], [0, -CAM_RADIUS]];
+function cameraBlocked(x, y, z) {
+  return CAM_PROBES.some(([ox, oz]) => y < surfaceHeightAt(x + ox, z + oz) + CAM_RADIUS
+    || trees.some((t) => y < t.h && footprintXZ(t, x + ox, z + oz))
+    || (Math.abs(y - PLATFORM.h + PLATFORM.thick / 2) < PLATFORM.thick / 2 + CAM_RADIUS && PLATFORMS.some((p) => footprintXZ(p, x + ox, z + oz))));
+}
+
+// Furthest clear distance along a line, up to `want`.
+function clearDistance(x, y, z, dx, dy, dz, want) {
+  const blockedAt = (d) => cameraBlocked(x + dx * d, y + dy * d, z + dz * d);
+  let clear = 0;
+  while (clear < want) {
+    const next = Math.min(want, clear + 0.15);
+    if (blockedAt(next)) {
+      // close in on the exact spot, or the camera moves in visible steps
+      let hit = next;
+      for (let i = 0; i < 5; i++) {
+        const mid = (clear + hit) / 2;
+        if (blockedAt(mid)) hit = mid; else clear = mid;
+      }
+      return clear;
+    }
+    clear = next;
+  }
+  return want;
+}
+
+// Where the camera goes for this player: out to the side, then straight back.
+// With no room at the side (a wall there, or a narrow window) it rises instead,
+// and looks over the character's head.
+const CAM_LIFT = 0.75;
+function cameraSpot(f) {
+  const lx = Math.sin(yaw) * Math.cos(pitch), ly = Math.sin(pitch), lz = Math.cos(yaw) * Math.cos(pitch);
+  const baseY = f.y + PLAYER_EYE_H + CAM_UP;
+  // the player's left when the character sits on the right of the screen
+  const sign = Math.sign(shoulderNow) || 1;
+  const sx = Math.cos(yaw) * sign, sz = -Math.sin(yaw) * sign;
+  const want = CAM_SIDE * Math.abs(shoulderNow) * Math.min(1, camera.aspect / 1.3);
+  const side = Math.min(camSideNow, clearDistance(f.x, baseY, f.z, sx, 0, sz, want));
+  const px = f.x + sx * side, pz = f.z + sz * side;
+  const eyeY = baseY + CAM_LIFT * (1 - side / CAM_SIDE);
+  const back = Math.min(camBackNow, clearDistance(px, eyeY, pz, -lx, -ly, -lz, CAM_BACK));
+  return { x: px - lx * back, y: eyeY - ly * back, z: pz - lz * back, back, side };
+}
+
 function updateCamera(dt) {
   if (spectatorMode) {
+    crosshair.classList.remove("blocked");
     // free-floating: look exactly where the mouse points, no eye offset or
     // ground clamping -- a spectator can float anywhere to watch the fight
     const dirX = Math.sin(yaw) * Math.cos(pitch), dirY = Math.sin(pitch), dirZ = Math.cos(yaw) * Math.cos(pitch);
@@ -1632,35 +1791,23 @@ function updateCamera(dt) {
     return;
   }
 
-  // camera sits exactly on the aim ray behind the player's eye, so its
-  // forward direction is always identical to the yaw/pitch bullets use —
-  // no offset that could throw the crosshair out of alignment with shots.
-  // Kept tight/over-the-shoulder on purpose: at the old 5.4 distance the
-  // full body (including legs) filled the frame, which made any small hitch
-  // in the run animation impossible to miss on your own character even
-  // though it's a non-issue watching bots from a normal distance -- this
-  // framing keeps the focus on the head/shoulders/arms/gun instead.
-  const camDist = 2.4;
-  const dirX = Math.sin(yaw) * Math.cos(pitch);
-  const dirY = Math.sin(pitch);
-  const dirZ = Math.cos(yaw) * Math.cos(pitch);
-
+  shoulderNow += (shoulder - shoulderNow) * Math.min(1, dt * 12);
+  // in at once when something is in the way, back out gently
+  camSideNow = Math.min(CAM_SIDE, camSideNow + dt * 5);
+  camBackNow = Math.min(CAM_BACK, camBackNow + dt * 5);
+  const cam = cameraSpot(player);
+  camBackNow = cam.back;
+  camSideNow = cam.side;
+  camera.position.set(cam.x, cam.y, cam.z);
+  camera.lookAt(
+    cam.x + Math.sin(yaw) * Math.cos(pitch) * 10,
+    cam.y + Math.sin(pitch) * 10,
+    cam.z + Math.cos(yaw) * Math.cos(pitch) * 10,
+  );
   const eyeX = player.x, eyeY = player.y + PLAYER_EYE_H, eyeZ = player.z;
-
-  const camX = eyeX - dirX * camDist;
-  const camZ = eyeZ - dirZ * camDist;
-  const camY = eyeY - dirY * camDist;
-
-  const clampedY = Math.max(camY, surfaceHeightAt(camX, camZ) + 0.6);
-  camera.position.set(camX, clampedY, camZ);
-  if (clampedY === camY) {
-    camera.lookAt(eyeX + dirX * 10, eyeY + dirY * 10, eyeZ + dirZ * 10);
-  } else {
-    // camera got pushed up to avoid clipping through the ground/a structure;
-    // still look toward the eye point along the same horizontal aim so the
-    // crosshair stays close to correct even in this edge case
-    camera.lookAt(eyeX, eyeY, eyeZ);
-  }
+  crosshair.classList.toggle("blocked", player.alive && gunBlocked(player));
+  // Squeezed against a wall the camera ends up inside the character's head.
+  if (player.alive) player.model.group.visible = Math.hypot(cam.x - eyeX, cam.y - eyeY, cam.z - eyeZ) > 0.75;
 
   if (DEBUG_READOUT) {
     const actualDist = Math.hypot(camera.position.x - eyeX, camera.position.y - eyeY, camera.position.z - eyeZ);
@@ -1680,7 +1827,7 @@ function updateCamera(dt) {
     const hips = player._hipsBone;
     debugReadout.textContent =
       `pos ${player.x.toFixed(3)}, ${player.y.toFixed(3)}, ${player.z.toFixed(3)}\n` +
-      `camDist(target)=${camDist.toFixed(3)}  camDist(actual)=${actualDist.toFixed(3)}\n` +
+      `camDist(target)=${CAM_BACK.toFixed(3)}  camDist(actual)=${actualDist.toFixed(3)}\n` +
       `clip=${player._lastClipName || "?"}  onGround=${player.onGround}\n` +
       `hipsLocal=${hips ? `${hips.position.x.toFixed(3)}, ${hips.position.y.toFixed(3)}, ${hips.position.z.toFixed(3)}` : "n/a"} (first two must not move)\n` +
       `keys held: [${[...keys].join(", ")}]  mouseDown=${mouseDown}`;
@@ -1727,6 +1874,8 @@ function step(render) {
   forest.update(sceneTime);
   fires.update(sceneTime, dt, fx);
   lake.update(sceneTime);
+  trampolines.update(dt, fighters);
+  healthMarker.update(sceneTime, state === "playing" ? healthSpot() : null);
   fx.update(dt, sceneTime, camera);
   road.renderReflection(renderer, scene, camera, reflectionSkips);
   if (GFX.QUALITY[qualityLevel].post) post.render(scene, camera, rawDt);
@@ -1824,6 +1973,8 @@ function playSweep(startFreq, endFreq, duration, type, level) {
 
 function playShootSfx(isAI) { playSweep(isAI ? 700 : 950, isAI ? 180 : 220, 0.09, "square", 0.11); }
 function playJumpSfx() { playSweep(220, 660, 0.14, "triangle", 0.14); }
+function playBounceSfx() { playSweep(130, 1050, 0.38, "sine", 0.22); }
+function playHealSfx() { playSweep(520, 1320, 0.28, "triangle", 0.18); }
 function playHitSfx() { playSweep(180, 60, 0.12, "sawtooth", 0.15); }
 function playBuildSfx() { playSweep(300, 500, 0.08, "square", 0.14); }
 
@@ -1837,6 +1988,13 @@ function applyNetDamage(msg) {
   f.hp = msg.hp;
   f.hitFlash = 0.35;
   if (!f.isRemote) f.hitReactionTimer = HIT_REACTION_DURATION;
+}
+
+function applyNetHeal(msg) {
+  const f = MP.fighterFor(msg.id);
+  if (!f) return;
+  f.hp = msg.hp;
+  showHeal(f);
 }
 
 function applyNetDeath(msg) {
@@ -2036,6 +2194,7 @@ async function startGame() {
     const joined = await MP.joinMatch({
       onDamage: applyNetDamage,
       onDeath: applyNetDeath,
+      onHeal: applyNetHeal,
       onOver: applyNetOver,
       onReviveWindow: applyNetReviveWindow,
       onRevived: applyNetRevived,
@@ -2087,6 +2246,8 @@ if (DEBUG_READOUT) {
     get player() { return player; }, get fighters() { return fighters; }, get structures() { return structures; },
     get quality() { return { choice: qualityChoice, level: qualityLevel, resolutionScale }; },
     look(y, p) { yaw = y; pitch = p; },
+    get bullets() { return bullets; }, shoot, aimFromMuzzle, cameraSpot, gunBlocked,
+    surfaceHeightAt, get health() { return healthSpot(); }, get healthDrop() { return healthDrop; },
   };
 }
 

@@ -13,7 +13,7 @@
 //     by interpolating toward the last snapshot the server sent.
 //   - Health, damage, deaths and the end of the match are decided by the
 //     server. A local bullet hit reports a claim and waits to be told.
-import * as net from "/arena3d/net.js?v=41";
+import * as net from "/arena3d/net.js?v=43";
 
 export const mp = {
   active: false,
@@ -27,6 +27,7 @@ export const mp = {
   remote: new Map(),         // entity id -> latest server transform
   roster: [],                // entities from the most recent snapshot
   started: false,
+  healthSpot: null,          // where the health drop is, or null; from snapshots
   result: null,
   // Extra lives we hold, straight from the server's `welcome`/`entitlements`.
   // Read-only here: this only decides whether to *offer* the prompt, never
@@ -52,7 +53,7 @@ export function isMultiplayerRequested() {
 
 // Resolves with the `start` payload once the server has told us which slots we
 // own, or null if there is no reachable server / no such room.
-export async function joinMatch({ onSnapshot, onDamage, onDeath, onOver, onShot, onError, onMatchLost, onReviveWindow, onRevived } = {}) {
+export async function joinMatch({ onSnapshot, onDamage, onDeath, onHeal, onOver, onShot, onError, onMatchLost, onReviveWindow, onRevived } = {}) {
   if (!ROOM_ID) return null;
   net.connect();
   // Same reasoning as the dashboard: a cold connection (DNS + TLS, or a server
@@ -64,6 +65,7 @@ export async function joinMatch({ onSnapshot, onDamage, onDeath, onOver, onShot,
 
   net.on("snap", (msg) => {
     mp.roster = msg.ents;
+    mp.healthSpot = msg.health || null;
     for (const e of msg.ents) {
       mp.remote.set(e.id, e);
       if (e.slot !== undefined) mp.bySlot.set(`${e.team}:${e.slot}`, e.id);
@@ -72,6 +74,7 @@ export async function joinMatch({ onSnapshot, onDamage, onDeath, onOver, onShot,
   });
   net.on("damage", (msg) => onDamage?.(msg));
   net.on("death", (msg) => onDeath?.(msg));
+  net.on("heal", (msg) => onHeal?.(msg));
 
   // The balance is only ever told to us, never counted here -- a client that
   // tracked its own would drift the moment a second tab spent one.

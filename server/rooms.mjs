@@ -13,6 +13,7 @@
 // humans before it could ever be played or tested.
 import crypto from "node:crypto";
 import { MODES } from "./modes.mjs";
+import { createHealthDrop, stepHealthDrop } from "../arena3d/layout.mjs";
 import { recordMatch, spendEntitlement, entitlementsOf, privateAccess } from "./store.mjs";
 
 const TICK_MS = 66; // ~15 snapshots/sec -- plenty for this pace, easy on bandwidth
@@ -320,6 +321,7 @@ export function startMatch(room) {
   room.revived.clear(); // extra lives are one per match, so reset the ledger
   room.reviveWindowEndsAt = 0;
   room.startedAt = now();
+  room.healthDrop = createHealthDrop(now());
   for (const c of room.clients.values()) {
     room.scores.set(c.id, { kills: 0, deaths: 0 });
   }
@@ -411,6 +413,14 @@ export function applyHit(room, client, { target, damage }) {
     }
   }
   return events;
+}
+
+// Decided from the positions clients already report, so there is no "I picked
+// it up" message to forge. Returns the event to broadcast, or null.
+export function updateHealthDrop(room) {
+  if (room.state !== "playing") return null;
+  const ent = stepHealthDrop(room.healthDrop, room.entities.values(), now());
+  return ent ? { t: "heal", id: ent.id, hp: ent.hp } : null;
 }
 
 // Below this, an extra life can be spent while still standing. The cap exists
@@ -516,6 +526,7 @@ export function sweepRooms() {
 export function snapshot(room) {
   return {
     t: "snap",
+    health: room.healthDrop?.spot || null,
     ents: [...room.entities.values()].map((e) => ({
       id: e.id, team: e.team, name: e.name, isBot: e.isBot, slot: e.slot,
       hp: e.hp, alive: e.alive,

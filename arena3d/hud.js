@@ -31,8 +31,13 @@ export function createHud(map) {
   map.buildings.forEach((b) => rect(b));
   w.fillStyle = "#b8b2a6";
   map.blocks.forEach((b) => rect(b));
+  w.strokeStyle = "#7fe6ff";
+  w.lineWidth = 3;
+  map.platforms.forEach((p) => w.strokeRect(at(p.x1), at(p.z1), (p.x2 - p.x1) * SCALE, (p.z2 - p.z1) * SCALE));
+  w.fillStyle = "#ff8a1f";
+  map.trampolines.forEach(([x, z]) => { w.beginPath(); w.arc(at(x), at(z), 1.8 * SCALE, 0, Math.PI * 2); w.fill(); });
 
-  function drawMinimap({ fighters, player, yaw, spectating }) {
+  function drawMinimap({ health, fighters, player, yaw, spectating }) {
     const cx = spectating ? spectating.x : player.x, cz = spectating ? spectating.z : player.z;
     // turn the map so whatever is ahead of the player is up
     const turn = yaw + Math.PI;
@@ -48,19 +53,32 @@ export function createHud(map) {
     ctx.rotate(turn);
     ctx.drawImage(world, -at(cx), -at(cz));
     ctx.restore();
+    // where something is on the round map, held at the rim when out of range
+    const place = (o) => {
+      const dx = (o.x - cx) * SCALE, dz = (o.z - cz) * SCALE;
+      let x = dx * cos - dz * sin, y = dx * sin + dz * cos;
+      const len = Math.hypot(x, y), max = SIZE / 2 - 18;
+      if (len > max) { x *= max / len; y *= max / len; }
+      return [SIZE / 2 + x, SIZE / 2 + y];
+    };
+    if (health) {
+      const [x, y] = place(health);
+      for (const [color, grow] of [["#0b2a14", 3], ["#3dff86", 0]]) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 11 - grow, y - 4 - grow, 22 + grow * 2, 8 + grow * 2);
+        ctx.fillRect(x - 4 - grow, y - 11 - grow, 8 + grow * 2, 22 + grow * 2);
+      }
+    }
     for (const f of fighters) {
       if (!f.alive || f === player) continue;
       const friendly = f.team === player.team;
       // enemies show only while (and just after) they fire, or once you are out
       if (!friendly && !spectating && !(f.radarTimer > 0)) continue;
-      const dx = (f.x - cx) * SCALE, dz = (f.z - cz) * SCALE;
-      let x = dx * cos - dz * sin, y = dx * sin + dz * cos;
-      const len = Math.hypot(x, y), max = SIZE / 2 - 18;
-      if (len > max) { x *= max / len; y *= max / len; }
+      const [x, y] = place(f);
       ctx.fillStyle = f.team === "blue" ? BLUE : RED;
       ctx.strokeStyle = "rgba(0, 0, 0, 0.7)";
       ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(SIZE / 2 + x, SIZE / 2 + y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     ctx.translate(SIZE / 2, SIZE / 2);
     ctx.fillStyle = "#ffe9a8";

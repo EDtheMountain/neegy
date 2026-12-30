@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { SUN_DIR, fbm, mulberry } from "/arena3d/gfx.js?v=41";
+import { SUN_DIR, fbm, mulberry } from "/arena3d/gfx.js?v=43";
 
 const sunGlsl = `vec3(${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)})`;
 
@@ -518,6 +518,101 @@ export function createFires(scene, spots) {
         f.smoke -= dt;
         if (f.smoke <= 0) { f.smoke = 0.16; fx.smoke(f.x, f.y + 1.7, f.z); }
       });
+    },
+  };
+}
+
+// ---------- trampolines ----------
+export function createTrampolines(scene, spots, { radius, h }) {
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0xff8a1f, roughness: 0.35, metalness: 0.5, emissive: 0xff6a00, emissiveIntensity: 0.35 });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x3c4146, roughness: 0.45, metalness: 0.8 });
+  const matMat = new THREE.MeshStandardMaterial({ color: 0x1b2c55, roughness: 0.7, side: THREE.DoubleSide });
+  const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.2, 3), side: THREE.DoubleSide });
+  const frameGeo = new THREE.TorusGeometry(radius, 0.12, 10, 40).rotateX(Math.PI / 2);
+  // a shallow bowl one unit deep; its height scale is how far it is pressed in
+  const bowl = (r0, r1, lift) => new THREE.LatheGeometry(
+    Array.from({ length: 9 }, (_, i) => r0 + (r1 - r0) * (i / 8)).map((r) => new THREE.Vector2(r, (r / radius) ** 2 - 1 + lift)), 40);
+  const matGeo = bowl(0, radius, 0), ringGeo = bowl(radius * 0.5, radius * 0.6, 0.02);
+  const legs = merge(Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * Math.PI * 2;
+    return new THREE.CylinderGeometry(0.05, 0.07, h, 6).translate(Math.cos(a) * radius, h / 2, Math.sin(a) * radius);
+  }));
+  const pads = spots.map(([x, z]) => {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+    frame.position.y = h;
+    const sheet = new THREE.Mesh(matGeo, matMat), ring = new THREE.Mesh(ringGeo, ringMat);
+    sheet.position.y = h; ring.position.y = h + 0.015;
+    group.add(frame, new THREE.Mesh(legs, legMat), sheet, ring);
+    frame.castShadow = sheet.castShadow = frame.receiveShadow = sheet.receiveShadow = true;
+    scene.add(group);
+    return { x, z, sheet, ring, depth: 0.03, speed: 0 };
+  });
+  return {
+    // works from positions alone, so other players' bounces show as well
+    update(dt, fighters) {
+      for (const p of pads) {
+        const pressed = fighters.some((f) => f.alive && f.y < h + 0.5 && Math.hypot(f.x - p.x, f.z - p.z) < radius);
+        p.speed += ((pressed ? 0.2 : 0.03) - p.depth) * 260 * dt;
+        p.speed *= Math.exp(-dt * 7);
+        p.depth = Math.max(-0.2, Math.min(h - 0.05, p.depth + p.speed * dt));
+        const s = Math.abs(p.depth) < 0.01 ? 0.01 : p.depth;
+        p.sheet.scale.y = p.ring.scale.y = s;
+      }
+    },
+  };
+}
+
+// ---------- floating platforms ----------
+export function createPlatforms(scene, platforms, { h, thick }, topMat) {
+  const edgeMat = new THREE.MeshStandardMaterial({ color: 0x3c4146, roughness: 0.45, metalness: 0.8 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.2, 3) });
+  for (const p of platforms) {
+    const w = p.x2 - p.x1, d = p.z2 - p.z1;
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, thick - 0.02, d - 0.1), topMat);
+    slab.position.set(p.x, h - thick / 2 - 0.01, p.z);
+    const t = 0.16;
+    const rim = (y, tall, inset) => merge([
+      box(w - inset, tall, t, 0, y, d / 2 - t / 2 - inset / 2), box(w - inset, tall, t, 0, y, -d / 2 + t / 2 + inset / 2),
+      box(t, tall, d - inset, w / 2 - t / 2 - inset / 2, y, 0), box(t, tall, d - inset, -w / 2 + t / 2 + inset / 2, y, 0),
+    ]);
+    const edge = new THREE.Mesh(merge([rim(-thick / 2, thick, 0), new THREE.CylinderGeometry(0.9, 0.35, 0.7, 12).translate(0, -thick - 0.35, 0)]), edgeMat);
+    const glow = new THREE.Mesh(merge([rim(-thick - 0.03, 0.06, 0.3), new THREE.CylinderGeometry(0.3, 0.3, 0.06, 12).translate(0, -thick - 0.72, 0)]), glowMat);
+    edge.position.set(p.x, h, p.z);
+    glow.position.set(p.x, h, p.z);
+    slab.castShadow = slab.receiveShadow = edge.castShadow = edge.receiveShadow = true;
+    scene.add(slab, edge, glow);
+  }
+}
+
+// ---------- health drop ----------
+// One floating cross, moved to wherever the current drop is. The beam makes it
+// findable from across the arena and from below a platform.
+export function createHealthMarker(scene) {
+  const group = new THREE.Group(), item = new THREE.Group();
+  const cross = new THREE.Mesh(merge([box(0.75, 0.26, 0.26, 0, 0, 0), box(0.26, 0.75, 0.26, 0, 0, 0)]),
+    new THREE.MeshStandardMaterial({ color: 0x12b84c, emissive: 0x0be055, emissiveIntensity: 0.45, roughness: 0.3 }));
+  cross.castShadow = true;
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.035, 8, 36), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.15, 1.25, 0.4) }));
+  item.add(cross, halo);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.4, 0.4, 9, 20, 1, true).translate(0, 6.4, 0),
+    new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      vertexShader: "varying float vH; void main(){ vH = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: "varying float vH; void main(){ gl_FragColor = vec4(vec3(0.08, 0.7, 0.25) * pow(1.0 - vH, 2.0) * smoothstep(0.0, 0.12, vH) * 0.45, 1.0); }",
+    }));
+  group.add(item, beam);
+  group.visible = false;
+  scene.add(group);
+  return {
+    update(time, spot) {
+      group.visible = Boolean(spot);
+      if (!spot) return;
+      group.position.set(spot.x, spot.y, spot.z);
+      item.position.y = 1 + Math.sin(time * 2.4) * 0.12;
+      item.rotation.y = time * 1.6;
     },
   };
 }
