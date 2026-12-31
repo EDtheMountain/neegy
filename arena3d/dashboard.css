@@ -1,5 +1,11 @@
-.dash-body {
+/* style.css locks html and body for the full-screen game; this page scrolls */
+.dash-root {
+  overflow-x: hidden;
   overflow-y: auto;
+}
+
+.dash-body {
+  overflow: visible;
   height: auto;
   min-height: 100%;
   background: radial-gradient(ellipse at top, #182338 0%, #0e1626 60%);
@@ -333,6 +339,7 @@
 .dash-character-info .dash-character-gun { color: #ffb347; font-weight: bold; }
 
 @media (max-width: 560px) {
+  .dash-profile-chip { flex-wrap: wrap; }
   .dash-character { padding: 10px 8px; text-align: center; }
   .dash-character label { flex-direction: column; }
   .dash-character-lock { justify-content: center; }
